@@ -27,41 +27,122 @@ public sealed class WidgetSettingsV3
     public double? Top { get; set; }
     public List<string> PinnedApps { get; set; } = new();
     private static string Filename => Path.Combine(WorkspaceStore.Root, "widget-v3.json");
+    private static string BackupFilename => Filename + ".bak";
+    internal static bool TryLoadFromPath(string path, out WidgetSettingsV3? parsed)
+    {
+        parsed = null;
+        if (!File.Exists(path)) return false;
+        for (int attempt = 0; attempt < 5; attempt++)
+        {
+            if (attempt > 0) System.Threading.Thread.Sleep(25 * attempt);
+            try
+            {
+                using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                using var reader = new StreamReader(fs);
+                string raw = reader.ReadToEnd();
+                if (string.IsNullOrWhiteSpace(raw)) return false;
+                var obj = JsonSerializer.Deserialize<WidgetSettingsV3>(raw);
+                if (obj == null) return false;
+                obj.PinnedApps ??= new List<string>();
+                parsed = obj;
+                return true;
+            }
+            catch (JsonException) { return false; }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                if (attempt == 4) return false;
+            }
+        }
+        return false;
+    }
     public static WidgetSettingsV3 Load()
     {
-        try { return JsonSerializer.Deserialize<WidgetSettingsV3>(File.ReadAllText(Filename)) ?? new(); }
-        catch { return new WidgetSettingsV3(); }
+        if (TryLoadFromPath(Filename, out var primary) && primary != null) return primary;
+        if (TryLoadFromPath(BackupFilename, out var backup) && backup != null) return backup;
+        return new WidgetSettingsV3();
     }
     public void Save()
     {
         Directory.CreateDirectory(WorkspaceStore.Root);
-        var tmp = Filename + ".tmp";
-        File.WriteAllText(tmp, JsonSerializer.Serialize(this));
-        File.Move(tmp, Filename, true);
-    }
-    public void SavePreservingPinnedApps()
-    {
+        PinnedApps ??= new List<string>();
+        string json = JsonSerializer.Serialize(this);
+        string tmp = Filename + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {
-            if (File.Exists(Filename))
+            File.WriteAllText(tmp, json);
+            if (File.Exists(Filename) && TryLoadFromPath(Filename, out _))
             {
-                var disk = JsonSerializer.Deserialize<WidgetSettingsV3>(File.ReadAllText(Filename));
-                if (disk?.PinnedApps != null)
+                try { File.Copy(Filename, BackupFilename, true); } catch { }
+            }
+            for (int attempt = 0; attempt < 6; attempt++)
+            {
+                try { File.Move(tmp, Filename, true); return; }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    if (attempt == 5) { Debug.WriteLine("WidgetSettingsV3.Save move failed: " + ex); return; }
+                    System.Threading.Thread.Sleep(25 * (attempt + 1));
+                }
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Debug.WriteLine("WidgetSettingsV3.Save failed: " + ex);
+        }
+        finally { try { if (File.Exists(tmp)) File.Delete(tmp); } catch { } }
+    }
+    public void SyncOptionsFromDisk()
+    {
+        if (!(TryLoadFromPath(Filename, out var disk) || TryLoadFromPath(BackupFilename, out disk)) || disk == null)
+            return;
+        StartWithWindows = disk.StartWithWindows;
+        ShowAtLaunch = disk.ShowAtLaunch;
+        AutoHideFullscreen = disk.AutoHideFullscreen;
+        AlwaysVisible = disk.AlwaysVisible;
+        ShowWeather = disk.ShowWeather;
+        WeatherCity = disk.WeatherCity;
+        if (disk.PinnedApps != null)
+        {
+            PinnedApps.Clear();
+            PinnedApps.AddRange(disk.PinnedApps);
+        }
+    }
+    public void SavePreservingPinnedApps(bool preserveOptions = true)
+    {
+        if (TryLoadFromPath(Filename, out var disk) || TryLoadFromPath(BackupFilename, out disk))
+        {
+            if (disk != null)
+            {
+                if (disk.PinnedApps != null)
                 {
                     PinnedApps.Clear();
                     PinnedApps.AddRange(disk.PinnedApps);
                 }
+                if (preserveOptions)
+                {
+                    StartWithWindows = disk.StartWithWindows;
+                    ShowAtLaunch = disk.ShowAtLaunch;
+                    AutoHideFullscreen = disk.AutoHideFullscreen;
+                    AlwaysVisible = disk.AlwaysVisible;
+                    ShowWeather = disk.ShowWeather;
+                    WeatherCity = disk.WeatherCity;
+                }
             }
         }
-        catch { }
         Save();
     }
     public void ApplyWindowsStartup()
     {
-        using var run = Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run");
-        if (StartWithWindows)
-            run?.SetValue("DeskSpaceWidget", $"\"{Environment.ProcessPath}\" --widget-host");
-        else run?.DeleteValue("DeskSpaceWidget", false);
+        try
+        {
+            using var run = Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run");
+            if (StartWithWindows)
+            {
+                if (!string.IsNullOrWhiteSpace(Environment.ProcessPath))
+                    run?.SetValue("DeskSpaceWidget", $"\"{Environment.ProcessPath}\" --widget-host");
+            }
+            else run?.DeleteValue("DeskSpaceWidget", false);
+        }
+        catch (Exception ex) { Debug.WriteLine("ApplyWindowsStartup failed: " + ex); }
     }
 }
 
@@ -390,11 +471,17 @@ public sealed class WidgetShellWindow : Window
             else UpdateCenter();
         });
         menu.Items.Add("Donut toolbar, themes & presets",null,(_,_)=>Dispatcher.Invoke(
-            ()=>DeskSpaceSettingsStudioV148.Show(this,prefs,
-                RefreshAppearanceV148,
-                ()=>new WidgetOptionsWindow(prefs,()=>{
-                    prefs.SavePreservingPinnedApps();prefs.ApplyWindowsStartup();
-                }).Show())));
+            ()=>{
+                prefs.SyncOptionsFromDisk();
+                DeskSpaceSettingsStudioV148.Show(this,prefs,
+                    RefreshAppearanceV148,
+                    ()=>{
+                        prefs.SyncOptionsFromDisk();
+                        new WidgetOptionsWindow(prefs,()=>{
+                            prefs.SavePreservingPinnedApps(preserveOptions:false);prefs.ApplyWindowsStartup();
+                        }).Show();
+                    });
+            }));
         AddDonutStyleTrayMenuV380(menu);
         var deckMenu=new Forms.ToolStripMenuItem("Deck Visibility");
         deckMenu.DropDownOpening+=(_,_)=>{
@@ -1969,9 +2056,7 @@ public sealed class WidgetShellWindow : Window
     {
         try
         {
-            var latest=WidgetSettingsV3.Load().PinnedApps;
-            prefs.PinnedApps.Clear();
-            prefs.PinnedApps.AddRange(latest);
+            prefs.SyncOptionsFromDisk();
             if(appsWheel?.IsArcOpen==true)
             {
                 appsWheel.RefreshPinsV380();
@@ -2128,7 +2213,7 @@ public sealed class WidgetShellWindow : Window
     }
     private void ApplySettings()
     {
-        prefs.SavePreservingPinnedApps();prefs.ApplyWindowsStartup();UpdateCenter();
+        prefs.SavePreservingPinnedApps(preserveOptions:false);prefs.ApplyWindowsStartup();UpdateCenter();
         if (prefs.ShowWeather) _ = DeskSpaceWeather.RefreshAsync(prefs.WeatherCity);
     }
     private void ToggleDetails(bool show=false)

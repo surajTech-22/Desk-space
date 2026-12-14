@@ -37,70 +37,12 @@ jobs:
         uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 8.0.x
-      - name: Verify R232 combined Windows CI provenance and restore exact hashed source
+      - name: Reconstruct verified R232 baseline deterministically from git
         shell: pwsh
         run: |
           $ErrorActionPreference='Stop'
-          $repo='surajTech-22/Desk-space'
-          $pass=gh api "repos/$repo/actions/runs/41085251970"
-          if($LASTEXITCODE -ne 0){throw 'Cannot verify R222 Windows acceptance run'}
-          $check=($pass|Out-String)|ConvertFrom-Json
-          if($check.conclusion -ne 'success' -or
-             $check.head_sha -ne 'e96d3c6147af85ae324d2e2bfddda6b2b4253cb8'){
-             throw 'R232 canonical source was not successfully validated'
-          }
-          New-Item -ItemType Directory -Force '.release-r232/source'|Out-Null
-          gh run download 41085251970 -R $repo -n DeskSpace-R221-Consolidated-Verified-Source -D '.release-r232/source'
-          if($LASTEXITCODE -ne 0){throw 'Cannot retrieve verified R222 source'}
-          & ./r221/verify-single-source.ps1 -ArchivePath '.release-r232/source/DeskSpace-R221-Source.zip' -ManifestPath '.release-r232/source/DeskSpace-R221-Source.manifest.json' -ReceiptPath '.release-r232/source/DeskSpace-R221-Source.sha256.txt'
-          $m=Get-Content '.release-r232/source/DeskSpace-R221-Source.manifest.json' -Raw|ConvertFrom-Json
-          if($m.commit -ne 'e96d3c6147af85ae324d2e2bfddda6b2b4253cb8'){
-              throw 'R232 source provenance commit is different from accepted run'
-          }
-          New-Item -ItemType Directory -Force '.release-r232/base'|Out-Null
-          gh run download 41002762293 -R $repo -n DeskSpace-R195-Canonical-WPF-Source -D '.release-r232/base'
-          if($LASTEXITCODE -ne 0){throw 'Cannot retrieve verified installer tooling'}
-          $expected=((Get-Content '.release-r232/base/DeskSpace-Canonical-Source.sha256.txt' -Raw).Trim() -split '\s+')[0]
-          $actual=(Get-FileHash '.release-r232/base/DeskSpace-Canonical-Source.zip' -Algorithm SHA256).Hash
-          if(!$actual.Equals($expected,[StringComparison]::OrdinalIgnoreCase)){
-              throw 'Baseline installer build source checksum mismatch'
-          }
-          Expand-Archive '.release-r232/base/DeskSpace-Canonical-Source.zip' -DestinationPath '.release-r232/legacy'
-          # The original model test project is required by the canonical
-          # self-contained installer builder; it never reads user files.
-          $parts=for($i=1;$i -le 4;$i++){
-              (Get-Content -LiteralPath "assets/source.part$i.txt" -Raw).Trim()
-          }
-          $legacyTar='.release-r232/legacy-source.tar.xz'
-          [IO.File]::WriteAllBytes(
-              [IO.Path]::GetFullPath($legacyTar),[Convert]::FromBase64String($parts -join ''))
-          $tarhash=(Get-FileHash $legacyTar -Algorithm SHA256).Hash.ToLowerInvariant()
-          if($tarhash -ne 'de852a020013de604cdb9b206e38f4ec1359e7f2169bc898e9ca60299a0249a3'){
-              throw 'Original model-test source checksum mismatch'
-          }
-          tar -xJf $legacyTar
-          if($LASTEXITCODE -ne 0){throw 'Cannot restore original unit test sources'}
-          if(!(Test-Path 'DeskSpace_Windows_R1/DeskSpace.Tests/DeskSpace.Tests.csproj')){
-              throw 'DeskSpace original model tests not restored'
-          }
-          # R222 application targets Windows SDK 19041. The original R1
-          # test project defaults to Windows 7 and cannot project-reference
-          # the newly verified app. Update the TEST TARGET only.
-          $testProject='DeskSpace_Windows_R1/DeskSpace.Tests/DeskSpace.Tests.csproj'
-          $tests=[IO.File]::ReadAllText($testProject)
-          $targetPattern='<TargetFramework>net8\.0-windows(?:[0-9.]+)?</TargetFramework>'
-          if(([regex]::Matches($tests,$targetPattern)).Count -ne 1){
-              throw 'Cannot align original test target with verified Windows app'
-          }
-          $tests=[regex]::Replace($tests,$targetPattern,
-              '<TargetFramework>net8.0-windows10.0.19041.0</TargetFramework>')
-          [IO.File]::WriteAllText($testProject,$tests,[Text.UTF8Encoding]::new($false))
-          Remove-Item -LiteralPath 'DeskSpace_Windows_R1/DeskSpace' -Recurse -Force
-          Expand-Archive '.release-r232/source/DeskSpace-R221-Source.zip' -DestinationPath '.release-r232/latest'
-          Move-Item '.release-r232/latest/DeskSpace' 'DeskSpace_Windows_R1/DeskSpace'
-          New-Item -ItemType Directory -Force 'installer'|Out-Null
-          Copy-Item '.release-r232/legacy/installer/DeskSpace.iss' 'installer/DeskSpace.iss' -Force
-          Copy-Item '.release-r232/legacy/BUILD_DESKSPACE_SETUP.ps1' 'BUILD_DESKSPACE_SETUP.ps1' -Force
+          & ./r380/reconstruct-r232-baseline.ps1
+          if(!$?){throw 'R232 deterministic baseline reconstruction failed'}
           $code=Get-Content 'DeskSpace_Windows_R1/DeskSpace/DeskSpaceVerifiedUpdateQueueV191.cs' -Raw
           if(!$code.Contains('NormalizeOfficialChecksumV219')){
               throw 'R219 updater checksum fix missing from verified source'
@@ -371,11 +313,11 @@ jobs:
           if($latest.Major -ne 1 -or $latest.Minor -ne 5){
               throw 'Unexpected DeskSpace stable version family'
           }
-          $nextBuild=1162
+          $nextBuild=1163
           $version="1.5.$nextBuild"
           $existing=(gh api 'repos/surajTech-22/Desk-space/releases?per_page=100' | Out-String | ConvertFrom-Json)
           if($LASTEXITCODE -ne 0){throw 'Could not read current GitHub releases'}
-          foreach($tag in @('v1.5.1162','tester-v1.5.1162')){
+          foreach($tag in @('v1.5.1163','tester-v1.5.1163')){
             if(@($existing | Where-Object {$_.tag_name -eq $tag}).Count -ne 0){
               throw ('Refuse to overwrite existing release: '+$tag)
             }
@@ -609,7 +551,7 @@ jobs:
               $tag=$entry.Tag
               gh release view $tag -R $repo *> $null
               if($LASTEXITCODE -eq 0){throw "Refusing to overwrite release $tag"}
-              $notes="DeskSpace 1.5.1162: Added Full-Name floating callout pills for truncated sub-donut labels (Applications, Information, Excel) preserved across async expansions, 6 selectable Donut Visual Styles (Liquid Glass default, Floating Petals, Neon Cyber, Aurora Gradient, Minimal Wireframe, Classic Synced), mixable visual & motion layers to combine 2-3+ effects at once, 7 Open/Sub-Arc Transitions (Spring Bloom default), live Settings Studio dual-ring & sub-donut preview, and tray quick switcher."
+              $notes="DeskSpace 1.5.1163: Hardened Windows startup & settings persistence (shared-read retries, atomic unique-temp saves, automatic widget-v3.json.bak recovery, and cross-process preservation of StartWithWindows and PinnedApps), plus hardened RecentFilesService atomic save against transient file-lock crashes; includes self-contained deterministic CI baseline reconstruction."
               if($entry.Pre){
                   gh release create $tag @assets --prerelease -R $repo --target $env:GITHUB_SHA --title "DeskSpace $version Tester Modern Suite & Pinned App Files" --notes $notes
               }else{
@@ -631,14 +573,14 @@ jobs:
               }
           }
           Write-Host "R377 Excel Preview & Monitor-Aware Widgets release SUCCESS: same SHA256 installer published to Tester and Stable."
-      - name: Send fresh SHA256-verified v1.5.1162 notification hints to both installed channels
+      - name: Send fresh SHA256-verified v1.5.1163 notification hints to both installed channels
         shell: pwsh
         run: |
           $ErrorActionPreference='Stop'
           $topic='https://ntfy.sh/deskspace-verified-release-r133-20261026-9a6c412f'
-          foreach($hint in @('stable|v1.5.1162','tester|tester-v1.5.1162')){
+          foreach($hint in @('stable|v1.5.1163','tester|tester-v1.5.1163')){
             try{
-              $response=Invoke-RestMethod -Uri $topic -Method Post -Body ([Text.Encoding]::UTF8.GetBytes($hint)) -ContentType 'text/plain; charset=utf-8' -TimeoutSec 15 -Headers @{ 'Title'='DeskSpace stable update v1.5.1162 available' }
+              $response=Invoke-RestMethod -Uri $topic -Method Post -Body ([Text.Encoding]::UTF8.GetBytes($hint)) -ContentType 'text/plain; charset=utf-8' -TimeoutSec 15 -Headers @{ 'Title'='DeskSpace stable update v1.5.1163 available' }
               if($response.event -ne 'message'){throw ('Relay rejected '+$hint)}
               Write-Host ('ACKNOWLEDGED official release hint: '+$hint)
             }catch{

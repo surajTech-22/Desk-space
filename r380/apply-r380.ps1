@@ -110,39 +110,146 @@ Finish-Patch $mainPath
 $hostPath = "$dstRoot/WidgetHost.cs"
 Begin-Patch $hostPath
 Swap-R380 @'
+    private static string Filename => Path.Combine(WorkspaceStore.Root, "widget-v3.json");
+    public static WidgetSettingsV3 Load()
+    {
+        try { return JsonSerializer.Deserialize<WidgetSettingsV3>(File.ReadAllText(Filename)) ?? new(); }
+        catch { return new WidgetSettingsV3(); }
+    }
     public void Save()
     {
         Directory.CreateDirectory(WorkspaceStore.Root);
         var tmp = Filename + ".tmp";
         File.WriteAllText(tmp, JsonSerializer.Serialize(this));
         File.Move(tmp, Filename, true);
+    }
+    public void ApplyWindowsStartup()
+    {
+        using var run = Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run");
+        if (StartWithWindows)
+            run?.SetValue("DeskSpaceWidget", $"\"{Environment.ProcessPath}\" --widget-host");
+        else run?.DeleteValue("DeskSpaceWidget", false);
     }
 '@ @'
+    private static string Filename => Path.Combine(WorkspaceStore.Root, "widget-v3.json");
+    private static string BackupFilename => Filename + ".bak";
+    internal static bool TryLoadFromPath(string path, out WidgetSettingsV3? parsed)
+    {
+        parsed = null;
+        if (!File.Exists(path)) return false;
+        for (int attempt = 0; attempt < 5; attempt++)
+        {
+            if (attempt > 0) System.Threading.Thread.Sleep(25 * attempt);
+            try
+            {
+                using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                using var reader = new StreamReader(fs);
+                string raw = reader.ReadToEnd();
+                if (string.IsNullOrWhiteSpace(raw)) return false;
+                var obj = JsonSerializer.Deserialize<WidgetSettingsV3>(raw);
+                if (obj == null) return false;
+                obj.PinnedApps ??= new List<string>();
+                parsed = obj;
+                return true;
+            }
+            catch (JsonException) { return false; }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                if (attempt == 4) return false;
+            }
+        }
+        return false;
+    }
+    public static WidgetSettingsV3 Load()
+    {
+        if (TryLoadFromPath(Filename, out var primary) && primary != null) return primary;
+        if (TryLoadFromPath(BackupFilename, out var backup) && backup != null) return backup;
+        return new WidgetSettingsV3();
+    }
     public void Save()
     {
         Directory.CreateDirectory(WorkspaceStore.Root);
-        var tmp = Filename + ".tmp";
-        File.WriteAllText(tmp, JsonSerializer.Serialize(this));
-        File.Move(tmp, Filename, true);
-    }
-    public void SavePreservingPinnedApps()
-    {
+        PinnedApps ??= new List<string>();
+        string json = JsonSerializer.Serialize(this);
+        string tmp = Filename + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {
-            if (File.Exists(Filename))
+            File.WriteAllText(tmp, json);
+            if (File.Exists(Filename) && TryLoadFromPath(Filename, out _))
             {
-                var disk = JsonSerializer.Deserialize<WidgetSettingsV3>(File.ReadAllText(Filename));
-                if (disk?.PinnedApps != null)
+                try { File.Copy(Filename, BackupFilename, true); } catch { }
+            }
+            for (int attempt = 0; attempt < 6; attempt++)
+            {
+                try { File.Move(tmp, Filename, true); return; }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    if (attempt == 5) { Debug.WriteLine("WidgetSettingsV3.Save move failed: " + ex); return; }
+                    System.Threading.Thread.Sleep(25 * (attempt + 1));
+                }
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Debug.WriteLine("WidgetSettingsV3.Save failed: " + ex);
+        }
+        finally { try { if (File.Exists(tmp)) File.Delete(tmp); } catch { } }
+    }
+    public void SyncOptionsFromDisk()
+    {
+        if (!(TryLoadFromPath(Filename, out var disk) || TryLoadFromPath(BackupFilename, out disk)) || disk == null)
+            return;
+        StartWithWindows = disk.StartWithWindows;
+        ShowAtLaunch = disk.ShowAtLaunch;
+        AutoHideFullscreen = disk.AutoHideFullscreen;
+        AlwaysVisible = disk.AlwaysVisible;
+        ShowWeather = disk.ShowWeather;
+        WeatherCity = disk.WeatherCity;
+        if (disk.PinnedApps != null)
+        {
+            PinnedApps.Clear();
+            PinnedApps.AddRange(disk.PinnedApps);
+        }
+    }
+    public void SavePreservingPinnedApps(bool preserveOptions = true)
+    {
+        if (TryLoadFromPath(Filename, out var disk) || TryLoadFromPath(BackupFilename, out disk))
+        {
+            if (disk != null)
+            {
+                if (disk.PinnedApps != null)
                 {
                     PinnedApps.Clear();
                     PinnedApps.AddRange(disk.PinnedApps);
                 }
+                if (preserveOptions)
+                {
+                    StartWithWindows = disk.StartWithWindows;
+                    ShowAtLaunch = disk.ShowAtLaunch;
+                    AutoHideFullscreen = disk.AutoHideFullscreen;
+                    AlwaysVisible = disk.AlwaysVisible;
+                    ShowWeather = disk.ShowWeather;
+                    WeatherCity = disk.WeatherCity;
+                }
             }
         }
-        catch { }
         Save();
     }
-'@ 'WidgetHost SavePreservingPinnedApps'
+    public void ApplyWindowsStartup()
+    {
+        try
+        {
+            using var run = Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run");
+            if (StartWithWindows)
+            {
+                if (!string.IsNullOrWhiteSpace(Environment.ProcessPath))
+                    run?.SetValue("DeskSpaceWidget", $"\"{Environment.ProcessPath}\" --widget-host");
+            }
+            else run?.DeleteValue("DeskSpaceWidget", false);
+        }
+        catch (Exception ex) { Debug.WriteLine("ApplyWindowsStartup failed: " + ex); }
+    }
+'@ 'WidgetHost SavePreservingPinnedApps and durable startup persistence'
 Swap-R380 @'
     private readonly List<System.Windows.Shapes.Path> ringPaths = new();
 '@ @'
@@ -176,36 +283,33 @@ Swap-R380 @'
         };
 '@ 'WidgetHost Deactivated context menu guard'
 Swap-R380 @'
+        menu.Items.Add("Donut toolbar, themes & presets",null,(_,_)=>Dispatcher.Invoke(
+            ()=>DeskSpaceSettingsStudioV148.Show(this,prefs,
+                RefreshAppearanceV148,
                 ()=>new WidgetOptionsWindow(prefs,()=>{
                     prefs.Save();prefs.ApplyWindowsStartup();
                 }).Show())));
 '@ @'
-                ()=>new WidgetOptionsWindow(prefs,()=>{
-                    prefs.SavePreservingPinnedApps();prefs.ApplyWindowsStartup();
-                }).Show())));
-'@ 'WidgetHost options preserve PinnedApps'
+        menu.Items.Add("Donut toolbar, themes & presets",null,(_,_)=>Dispatcher.Invoke(
+            ()=>{
+                prefs.SyncOptionsFromDisk();
+                DeskSpaceSettingsStudioV148.Show(this,prefs,
+                    RefreshAppearanceV148,
+                    ()=>{
+                        prefs.SyncOptionsFromDisk();
+                        new WidgetOptionsWindow(prefs,()=>{
+                            prefs.SavePreservingPinnedApps(preserveOptions:false);prefs.ApplyWindowsStartup();
+                        }).Show();
+                    });
+            }));
+        AddDonutStyleTrayMenuV380(menu);
+'@ 'WidgetHost tray Donut Style and Transitions submenu'
 Swap-R380 @'
         DeskSpaceDeskTouchBridgeV378.AddTraySubmenu(menu, Dispatcher);
 '@ @'
         DeskSpaceDeskTouchBridgeV378.AddTraySubmenu(menu, Dispatcher);
         DeskSpaceModernHubV380.AttachWidgetHost(this, menu);
 '@ 'WidgetHost tray modern submenu and global hotkeys'
-Swap-R380 @'
-        menu.Items.Add("Donut toolbar, themes & presets",null,(_,_)=>Dispatcher.Invoke(
-            ()=>DeskSpaceSettingsStudioV148.Show(this,prefs,
-                RefreshAppearanceV148,
-                ()=>new WidgetOptionsWindow(prefs,()=>{
-                    prefs.SavePreservingPinnedApps();prefs.ApplyWindowsStartup();
-                }).Show())));
-'@ @'
-        menu.Items.Add("Donut toolbar, themes & presets",null,(_,_)=>Dispatcher.Invoke(
-            ()=>DeskSpaceSettingsStudioV148.Show(this,prefs,
-                RefreshAppearanceV148,
-                ()=>new WidgetOptionsWindow(prefs,()=>{
-                    prefs.SavePreservingPinnedApps();prefs.ApplyWindowsStartup();
-                }).Show())));
-        AddDonutStyleTrayMenuV380(menu);
-'@ 'WidgetHost tray Donut Style and Transitions submenu'
 Swap-R380 @'
             excelWheel??=new DeskSpaceExcelWheelV42(this,()=>{
                 if(ringExpanded)CollapseRing();
@@ -488,9 +592,7 @@ Swap-R380 @'
     {
         try
         {
-            var latest=WidgetSettingsV3.Load().PinnedApps;
-            prefs.PinnedApps.Clear();
-            prefs.PinnedApps.AddRange(latest);
+            prefs.SyncOptionsFromDisk();
             if(appsWheel?.IsArcOpen==true)
             {
                 appsWheel.RefreshPinsV380();
@@ -588,7 +690,7 @@ Swap-R380 @'
 '@ @'
     private void ApplySettings()
     {
-        prefs.SavePreservingPinnedApps();prefs.ApplyWindowsStartup();UpdateCenter();
+        prefs.SavePreservingPinnedApps(preserveOptions:false);prefs.ApplyWindowsStartup();UpdateCenter();
         if (prefs.ShowWeather) _ = DeskSpaceWeather.RefreshAsync(prefs.WeatherCity);
     }
 '@ 'WidgetHost ApplySettings preserve PinnedApps'
@@ -4943,6 +5045,64 @@ Swap-R380 @'
         arc.IsOpen=false;shelf.IsOpen=false;
 '@ 'DeskSpaceExcelWheelV42 Dispose calloutPill'
 Finish-Patch $excelWheelPath
+
+# 8e. Surgical hook: RecentFiles.cs
+$recentPath = "$dstRoot/RecentFiles.cs"
+Begin-Patch $recentPath
+Swap-R380 @'
+    public RecentFilesService()
+    {
+        try{foreach(var entry in JsonSerializer.Deserialize<List<RecentFileEntry>>(File.ReadAllText(filename))??new())if(File.Exists(entry.Path))items.TryAdd(entry.Path,entry);}catch{}
+    }
+'@ @'
+    public RecentFilesService()
+    {
+        try
+        {
+            if(!File.Exists(filename))return;
+            using var fs=new FileStream(filename,FileMode.Open,FileAccess.Read,FileShare.ReadWrite|FileShare.Delete);
+            using var reader=new StreamReader(fs);
+            foreach(var entry in JsonSerializer.Deserialize<List<RecentFileEntry>>(reader.ReadToEnd())??new())
+                if(File.Exists(entry.Path))items.TryAdd(entry.Path,entry);
+        }
+        catch{}
+    }
+'@ 'RecentFilesService constructor read-sharing'
+Swap-R380 @'
+    private void Save()
+    {
+        lock(saveLock)
+        {
+            try{Directory.CreateDirectory(WorkspaceStore.Root);string tmp=filename+".tmp";
+                File.WriteAllText(tmp,JsonSerializer.Serialize(Entries));File.Move(tmp,filename,true);}catch(IOException){}
+        }
+    }
+'@ @'
+    private void Save()
+    {
+        lock(saveLock)
+        {
+            string tmp=filename+"."+Guid.NewGuid().ToString("N")+".tmp";
+            try
+            {
+                Directory.CreateDirectory(WorkspaceStore.Root);
+                File.WriteAllText(tmp,JsonSerializer.Serialize(Entries));
+                for(int attempt=0;attempt<4;attempt++)
+                {
+                    try{File.Move(tmp,filename,true);return;}
+                    catch(Exception ex) when(ex is IOException or UnauthorizedAccessException)
+                    {
+                        if(attempt==3){Debug.WriteLine("RecentFilesService.Save move skipped: "+ex);return;}
+                        System.Threading.Thread.Sleep(25*(attempt+1));
+                    }
+                }
+            }
+            catch(Exception ex) when(ex is IOException or UnauthorizedAccessException){Debug.WriteLine("RecentFilesService.Save skipped: "+ex);}
+            finally{try{if(File.Exists(tmp))File.Delete(tmp);}catch{}}
+        }
+    }
+'@ 'RecentFilesService atomic unique-temp Save retry'
+Finish-Patch $recentPath
 
 # 9. Post-patch invariants check
 $deckCheck = [IO.File]::ReadAllText("$dstRoot/DeskSpaceDropShelfV15.cs")

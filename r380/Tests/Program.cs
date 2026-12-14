@@ -2954,6 +2954,149 @@ internal static class Program
         }
     }
 
+    private static void TestWidgetSettingsStartupPersistenceAndRecentSaveV380(Assembly asm)
+    {
+        string settingsFile = (string)typeof(WidgetSettingsV3).GetProperty("Filename", AnyStatic)!.GetValue(null)!;
+        string backupFile = (string)typeof(WidgetSettingsV3).GetProperty("BackupFilename", AnyStatic)!.GetValue(null)!;
+        string rootDir = Path.GetDirectoryName(settingsFile)!;
+        string recentFile = Path.Combine(rootDir, "recent-files-v3.json");
+
+        bool hadSettings = File.Exists(settingsFile);
+        byte[]? origSettingsBytes = hadSettings ? File.ReadAllBytes(settingsFile) : null;
+        DateTime origSettingsWrite = hadSettings ? File.GetLastWriteTimeUtc(settingsFile) : DateTime.MinValue;
+
+        bool hadBackup = File.Exists(backupFile);
+        byte[]? origBackupBytes = hadBackup ? File.ReadAllBytes(backupFile) : null;
+        DateTime origBackupWrite = hadBackup ? File.GetLastWriteTimeUtc(backupFile) : DateTime.MinValue;
+
+        bool hadRecent = File.Exists(recentFile);
+        byte[]? origRecentBytes = hadRecent ? File.ReadAllBytes(recentFile) : null;
+        DateTime origRecentWrite = hadRecent ? File.GetLastWriteTimeUtc(recentFile) : DateTime.MinValue;
+
+        try
+        {
+            Directory.CreateDirectory(rootDir);
+            if (File.Exists(settingsFile)) File.Delete(settingsFile);
+            if (File.Exists(backupFile)) File.Delete(backupFile);
+
+            var initial = new WidgetSettingsV3
+            {
+                StartWithWindows = true,
+                ShowAtLaunch = true,
+                WeatherCity = "Mumbai",
+                Left = 100,
+                Top = 100,
+                PinnedApps = new List<string> { @"C:\Dummy\StartupCheckDemo.exe" }
+            };
+            initial.Save();
+            Check(File.Exists(settingsFile), "WidgetSettingsV3.Save should create widget-v3.json.");
+            Check(Directory.GetFiles(rootDir, "widget-v3.json.*.tmp").Length == 0,
+                "WidgetSettingsV3.Save should clean up unique temp files.");
+
+            // Second save populates .bak
+            initial.Left = 222;
+            initial.Save();
+            Check(File.Exists(backupFile), "Second WidgetSettingsV3.Save should populate widget-v3.json.bak.");
+
+            // Corrupt primary file -> Load() recovers from .bak
+            File.WriteAllText(settingsFile, "{ truncated-corrupt-json");
+            var recovered = WidgetSettingsV3.Load();
+            Check(recovered.StartWithWindows && recovered.WeatherCity == "Mumbai" &&
+                  recovered.PinnedApps.Count == 1 && recovered.PinnedApps[0] == @"C:\Dummy\StartupCheckDemo.exe",
+                "Corrupt widget-v3.json must recover StartWithWindows and PinnedApps from .bak.");
+
+            // Saving recovered object should NOT overwrite .bak with corrupt primary first and must heal primary
+            recovered.Save();
+            var healed = WidgetSettingsV3.Load();
+            Check(healed.StartWithWindows && healed.PinnedApps.Count == 1,
+                "Saving recovered settings must heal primary widget-v3.json.");
+
+            // Reading while another shared handle holds FileShare.ReadWrite | FileShare.Delete
+            using (var shared = new FileStream(settingsFile, FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite | FileShare.Delete))
+            {
+                var whileShared = WidgetSettingsV3.Load();
+                Check(whileShared.StartWithWindows && whileShared.PinnedApps.Count == 1,
+                    "WidgetSettingsV3.Load must succeed under shared read/write access.");
+            }
+
+            // Stale instance calling SavePreservingPinnedApps() must NOT revert StartWithWindows = true
+            var stale = new WidgetSettingsV3
+            {
+                StartWithWindows = false,
+                ShowAtLaunch = false,
+                WeatherCity = "Delhi",
+                Left = 333,
+                Top = 444,
+                PinnedApps = new List<string>()
+            };
+            stale.SavePreservingPinnedApps();
+            var afterStale = WidgetSettingsV3.Load();
+            Check(afterStale.Left == 333 && afterStale.Top == 444,
+                "SavePreservingPinnedApps must still persist updated position.");
+            Check(afterStale.StartWithWindows && afterStale.ShowAtLaunch && afterStale.WeatherCity == "Mumbai" &&
+                  afterStale.PinnedApps.Count == 1,
+                "Stale SavePreservingPinnedApps must preserve StartWithWindows, options, and PinnedApps from disk.");
+
+            // Explicit options save (preserveOptions: false) updates StartWithWindows while keeping PinnedApps
+            stale.SyncOptionsFromDisk();
+            Check(stale.StartWithWindows, "SyncOptionsFromDisk should pull StartWithWindows = true from disk.");
+            stale.StartWithWindows = false;
+            stale.SavePreservingPinnedApps(preserveOptions: false);
+            var afterExplicit = WidgetSettingsV3.Load();
+            Check(!afterExplicit.StartWithWindows && afterExplicit.PinnedApps.Count == 1,
+                "SavePreservingPinnedApps(preserveOptions: false) must apply explicit option change while preserving PinnedApps.");
+
+            // RecentFilesService.Save under contention must never throw and must clean temp files
+            using var recent = new RecentFilesService();
+            var recentSave = typeof(RecentFilesService).GetMethod("Save", AnyInstance)!;
+            recentSave.Invoke(recent, null);
+            Check(File.Exists(recentFile), "RecentFilesService.Save should write recent-files-v3.json.");
+            using (var lockStream = new FileStream(recentFile, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None))
+            {
+                recentSave.Invoke(recent, null);
+            }
+            Check(Directory.GetFiles(rootDir, "recent-files-v3.json.*.tmp").Length == 0,
+                "RecentFilesService.Save must delete unique .tmp files even if File.Move is blocked.");
+        }
+        finally
+        {
+            foreach (string tmp in Directory.Exists(rootDir) ? Directory.GetFiles(rootDir, "*.tmp") : Array.Empty<string>())
+            {
+                try { File.Delete(tmp); } catch { }
+            }
+            try
+            {
+                if (hadSettings && origSettingsBytes != null)
+                {
+                    File.WriteAllBytes(settingsFile, origSettingsBytes);
+                    File.SetLastWriteTimeUtc(settingsFile, origSettingsWrite);
+                }
+                else if (!hadSettings && File.Exists(settingsFile)) File.Delete(settingsFile);
+            }
+            catch { }
+            try
+            {
+                if (hadBackup && origBackupBytes != null)
+                {
+                    File.WriteAllBytes(backupFile, origBackupBytes);
+                    File.SetLastWriteTimeUtc(backupFile, origBackupWrite);
+                }
+                else if (!hadBackup && File.Exists(backupFile)) File.Delete(backupFile);
+            }
+            catch { }
+            try
+            {
+                if (hadRecent && origRecentBytes != null)
+                {
+                    File.WriteAllBytes(recentFile, origRecentBytes);
+                    File.SetLastWriteTimeUtc(recentFile, origRecentWrite);
+                }
+                else if (!hadRecent && File.Exists(recentFile)) File.Delete(recentFile);
+            }
+            catch { }
+        }
+    }
+
     [STAThread]
     private static int Main()
     {
@@ -2976,6 +3119,7 @@ internal static class Program
             TestInformationTabSyncAndSchemaV380(asm);
             TestNoiseFilteringIsolationAndSyncV380(asm);
             TestDonutThemeMixesTransitionsAndCalloutV380(asm);
+            TestWidgetSettingsStartupPersistenceAndRecentSaveV380(asm);
             TestPinnedAppSearchDisposeUnloadV380(asm);
             TestColorPaletteContrastAndHeroV380(asm);
             TestVaultProV380(asm);

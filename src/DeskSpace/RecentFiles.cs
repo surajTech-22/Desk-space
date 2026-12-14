@@ -24,7 +24,15 @@ public sealed class RecentFilesService : IDisposable
     public IReadOnlyList<RecentFileEntry> Entries=>items.Values.OrderByDescending(x=>x.Pinned).ThenByDescending(x=>x.FirstSeen).Take(300).ToList();
     public RecentFilesService()
     {
-        try{foreach(var entry in JsonSerializer.Deserialize<List<RecentFileEntry>>(File.ReadAllText(filename))??new())if(File.Exists(entry.Path))items.TryAdd(entry.Path,entry);}catch{}
+        try
+        {
+            if(!File.Exists(filename))return;
+            using var fs=new FileStream(filename,FileMode.Open,FileAccess.Read,FileShare.ReadWrite|FileShare.Delete);
+            using var reader=new StreamReader(fs);
+            foreach(var entry in JsonSerializer.Deserialize<List<RecentFileEntry>>(reader.ReadToEnd())??new())
+                if(File.Exists(entry.Path))items.TryAdd(entry.Path,entry);
+        }
+        catch{}
     }
     public void Start()
     {
@@ -66,8 +74,23 @@ public sealed class RecentFilesService : IDisposable
     {
         lock(saveLock)
         {
-            try{Directory.CreateDirectory(WorkspaceStore.Root);string tmp=filename+".tmp";
-                File.WriteAllText(tmp,JsonSerializer.Serialize(Entries));File.Move(tmp,filename,true);}catch(IOException){}
+            string tmp=filename+"."+Guid.NewGuid().ToString("N")+".tmp";
+            try
+            {
+                Directory.CreateDirectory(WorkspaceStore.Root);
+                File.WriteAllText(tmp,JsonSerializer.Serialize(Entries));
+                for(int attempt=0;attempt<4;attempt++)
+                {
+                    try{File.Move(tmp,filename,true);return;}
+                    catch(Exception ex) when(ex is IOException or UnauthorizedAccessException)
+                    {
+                        if(attempt==3){Debug.WriteLine("RecentFilesService.Save move skipped: "+ex);return;}
+                        System.Threading.Thread.Sleep(25*(attempt+1));
+                    }
+                }
+            }
+            catch(Exception ex) when(ex is IOException or UnauthorizedAccessException){Debug.WriteLine("RecentFilesService.Save skipped: "+ex);}
+            finally{try{if(File.Exists(tmp))File.Delete(tmp);}catch{}}
         }
     }
     public void Dispose(){foreach(var watcher in watchers)watcher.Dispose();Save();}
