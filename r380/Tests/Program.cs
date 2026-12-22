@@ -3256,6 +3256,27 @@ internal static class Program
               darkWin.Resources[typeof(PasswordBox)] is Style,
             "ApplyControlResourceStyles must register ComboBox, ComboBoxItem, and PasswordBox styles.");
 
+        var darkPbStyle = (Style)darkWin.Resources[typeof(PasswordBox)]!;
+        Check(darkPbStyle.Setters.OfType<Setter>().Any(s => s.Property == PasswordBox.CaretBrushProperty) &&
+              darkPbStyle.Setters.OfType<Setter>().Any(s => s.Property == PasswordBox.SelectionBrushProperty),
+            "PasswordBox resource style must bind PasswordBox.CaretBrushProperty and PasswordBox.SelectionBrushProperty.");
+
+        var pwdInDark = new PasswordBox();
+        var cbInDark = new System.Windows.Controls.ComboBox();
+        cbInDark.Items.Add("Item 1");
+        cbInDark.SelectedIndex = 0;
+        var darkPanel = new StackPanel();
+        darkPanel.Children.Add(pwdInDark);
+        darkPanel.Children.Add(cbInDark);
+        darkWin.Content = darkPanel;
+        darkPanel.Measure(new System.Windows.Size(300, 200));
+        darkPanel.Arrange(new System.Windows.Rect(0, 0, 300, 200));
+        pwdInDark.ApplyTemplate();
+        cbInDark.ApplyTemplate();
+        Check(pwdInDark.GetValue(PasswordBox.CaretBrushProperty) is SolidColorBrush &&
+              pwdInDark.GetValue(PasswordBox.SelectionBrushProperty) is SolidColorBrush,
+            "PasswordBox inside darkWin must resolve CaretBrush and SelectionBrush from resources.");
+
         var pwdBox = new PasswordBox();
         designType.GetMethod("PasswordInput", AnyStatic)!.Invoke(null, new object?[] { pwdBox, darkPalette });
         Color expectedInputBg = (Color)designType.GetMethod("InputBg", AnyStatic)!.Invoke(null, new object[] { darkPalette })!;
@@ -3388,6 +3409,46 @@ internal static class Program
         var darkWireFg = GetProp<System.Windows.Media.Brush>(darkWireVisual, "TextBrush") as SolidColorBrush;
         Check(darkWireFg != null && darkWireFg.Color.R >= 200 && darkWireFg.Color.G >= 200 && darkWireFg.Color.B >= 200,
             $"Dark MinimalWireframe + Amber isAction wedge must use light text ink, got {darkWireFg?.Color}.");
+
+        // 5. Widget-host Alt+Space Command Bar must never recursively loop on GetLiveWorkspace()
+        var hubType = asm.GetType("DeskSpace.DeskSpaceModernHubV380", true)!;
+        var getLiveWs = hubType.GetMethod("GetLiveWorkspace", AnyStatic)!;
+        var ensureInit = hubType.GetMethod("EnsureInitialized", AnyStatic)!;
+        var providerField = hubType.GetField("_latestWorkspaceProvider", AnyStatic)!;
+        var activeBarField = cmdType.GetField("_activeBar", AnyStatic)!;
+
+        object? origProvider = providerField.GetValue(null);
+        try
+        {
+            var selfDel = (Func<Workspace>)Delegate.CreateDelegate(typeof(Func<Workspace>), getLiveWs);
+
+            providerField.SetValue(null, null);
+            ensureInit.Invoke(null, new object?[] { selfDel });
+            Check(providerField.GetValue(null) == null,
+                "EnsureInitialized must refuse setting _latestWorkspaceProvider to GetLiveWorkspace itself.");
+
+            // Even if _latestWorkspaceProvider is forced to GetLiveWorkspace, GetLiveWorkspace must break recursion safely
+            providerField.SetValue(null, selfDel);
+            object? liveWs = getLiveWs.Invoke(null, null);
+            Check(liveWs is Workspace,
+                "GetLiveWorkspace must return a non-null Workspace without StackOverflowException.");
+
+            providerField.SetValue(null, null);
+            cmdType.GetMethod("Show", AnyStatic)!.Invoke(null, new object?[] { null, selfDel, false, null });
+            var openedBar = activeBarField.GetValue(null) as Window;
+            Check(openedBar != null && openedBar.IsVisible,
+                "Command Bar Show(null, GetLiveWorkspace) in widget-host mode must open cleanly without crashing.");
+        }
+        finally
+        {
+            try
+            {
+                if (activeBarField.GetValue(null) is Window danglingBar)
+                    danglingBar.Close();
+            }
+            catch { }
+            providerField.SetValue(null, origProvider);
+        }
     }
 
     [STAThread]

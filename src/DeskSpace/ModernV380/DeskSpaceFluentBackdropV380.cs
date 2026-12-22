@@ -458,8 +458,8 @@ internal static class DeskSpaceFluentBackdropV380
         pbStyle.Setters.Add(new Setter(Control.BorderBrushProperty, DeskSpaceDesignV283.Solid(p.Border)));
         pbStyle.Setters.Add(new Setter(Control.BorderThicknessProperty, new Thickness(1)));
         pbStyle.Setters.Add(new Setter(Control.PaddingProperty, new Thickness(9, 7, 9, 7)));
-        pbStyle.Setters.Add(new Setter(TextBoxBase.CaretBrushProperty, DeskSpaceDesignV283.Solid(DeskSpaceDesignV283.AccentText(p))));
-        pbStyle.Setters.Add(new Setter(TextBoxBase.SelectionBrushProperty, DeskSpaceDesignV283.Solid(p.AccentSoft)));
+        pbStyle.Setters.Add(new Setter(PasswordBox.CaretBrushProperty, DeskSpaceDesignV283.Solid(DeskSpaceDesignV283.AccentText(p))));
+        pbStyle.Setters.Add(new Setter(PasswordBox.SelectionBrushProperty, DeskSpaceDesignV283.Solid(p.AccentSoft)));
         window.Resources[typeof(PasswordBox)] = pbStyle;
     }
 

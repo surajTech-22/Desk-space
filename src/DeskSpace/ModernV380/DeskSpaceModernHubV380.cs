@@ -22,16 +22,33 @@ internal static class DeskSpaceModernHubV380
     private static Func<Workspace>? _latestWorkspaceProvider;
     private static Action? _latestSaveWorkspace;
     private static Action? _latestRefreshDashboard;
+    private static readonly Func<Workspace> LiveWorkspaceDelegate = GetLiveWorkspace;
+    [ThreadStatic]
+    private static bool _resolvingWorkspace;
+
+    private static bool IsSelfWorkspaceProvider(Func<Workspace>? provider) =>
+        provider != null && provider.Method == LiveWorkspaceDelegate.Method;
 
     internal static Workspace GetLiveWorkspace()
     {
+        if (_resolvingWorkspace)
+            return new WorkspaceStore().Load();
+
+        _resolvingWorkspace = true;
         try
         {
-            return _latestWorkspaceProvider?.Invoke() ?? new WorkspaceStore().Load();
+            var provider = _latestWorkspaceProvider;
+            if (provider != null && !IsSelfWorkspaceProvider(provider))
+                return provider.Invoke();
+            return new WorkspaceStore().Load();
         }
         catch
         {
             return new Workspace();
+        }
+        finally
+        {
+            _resolvingWorkspace = false;
         }
     }
 
@@ -42,7 +59,8 @@ internal static class DeskSpaceModernHubV380
 
         try
         {
-            var mainLive = _latestWorkspaceProvider?.Invoke();
+            var provider = _latestWorkspaceProvider;
+            var mainLive = provider != null && !IsSelfWorkspaceProvider(provider) ? provider.Invoke() : null;
             if (ReferenceEquals(mainLive, ws) && _latestSaveWorkspace != null)
             {
                 _latestSaveWorkspace();
@@ -83,7 +101,7 @@ internal static class DeskSpaceModernHubV380
 
     internal static void EnsureInitialized(Func<Workspace>? workspaceProvider = null)
     {
-        if (workspaceProvider != null)
+        if (workspaceProvider != null && !IsSelfWorkspaceProvider(workspaceProvider))
             _latestWorkspaceProvider = workspaceProvider;
 
         lock (InitLock)
@@ -93,17 +111,7 @@ internal static class DeskSpaceModernHubV380
             _commandsRegistered = true;
         }
 
-        Func<Workspace> ws = () =>
-        {
-            try
-            {
-                return _latestWorkspaceProvider?.Invoke() ?? new WorkspaceStore().Load();
-            }
-            catch
-            {
-                return new Workspace();
-            }
-        };
+        Func<Workspace> ws = GetLiveWorkspace;
 
         DeskSpaceCommandBarV380.RegisterExtraCommands(new[]
         {
@@ -201,7 +209,7 @@ internal static class DeskSpaceModernHubV380
     {
         if (widget == null) return;
         Func<Workspace> ws = GetLiveWorkspace;
-        EnsureInitialized(ws);
+        EnsureInitialized(null);
 
         if (!DeskSpaceMultiMonitorV151.IsSatellite(widget))
         {
@@ -355,7 +363,7 @@ internal static class DeskSpaceModernHubV380
         EnsureInitialized();
         Window? owner = Application.Current?.Windows.OfType<MainWindow>().FirstOrDefault(w => w.IsVisible)
             ?? Application.Current?.MainWindow;
-        Func<Workspace> ws = () => _latestWorkspaceProvider?.Invoke() ?? new WorkspaceStore().Load();
+        Func<Workspace> ws = GetLiveWorkspace;
 
         addButton("Command Bar (Alt+Space)",
             "Spotlight-style launcher with instant math, GST calculator, unit/date conversion & fuzzy search.",
@@ -404,7 +412,7 @@ internal static class DeskSpaceModernHubV380
     internal static void TryExecutePaletteCommand(Window owner, string id)
     {
         EnsureInitialized();
-        Func<Workspace> ws = () => _latestWorkspaceProvider?.Invoke() ?? new WorkspaceStore().Load();
+        Func<Workspace> ws = GetLiveWorkspace;
         switch (id)
         {
             case "v380_commandbar": DeskSpaceCommandBarV380.Show(owner, ws); break;
