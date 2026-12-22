@@ -7,11 +7,13 @@ using System.IO;
 using System.IO.Compression;
 using System.Linq;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Documents;
+using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
@@ -24,6 +26,14 @@ internal static class Program
 {
     private const BindingFlags AnyStatic = BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic;
     private const BindingFlags AnyInstance = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+
+    [DllImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool RegisterHotKey(IntPtr hWnd, int id, uint fsModifiers, uint vk);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool UnregisterHotKey(IntPtr hWnd, int id);
 
     private static void Check(bool condition, string message)
     {
@@ -3097,6 +3107,124 @@ internal static class Program
         }
     }
 
+    private static void TestAltSpaceOnlyAndPriorityV380(Assembly asm)
+    {
+        var hkType = asm.GetType("DeskSpace.DeskSpaceGlobalHotkeysV380", true)!;
+        var priType = asm.GetType("DeskSpace.DeskSpaceAltSpacePriorityV380", true)!;
+
+        Check(hkType.GetField("HotkeyCommandBarId", AnyStatic | AnyInstance) == null,
+            "HotkeyCommandBarId (Ctrl+Shift+P) must be completely removed from DeskSpaceGlobalHotkeysV380");
+
+        int inputSize = (int)hkType.GetProperty("NativeInputStructSize", AnyStatic)!.GetValue(null)!;
+        Check(inputSize == (IntPtr.Size == 8 ? 40 : 28),
+            $"Unexpected Win32 INPUT struct size: {inputSize}");
+
+        var configProp = priType.GetProperty("ConfigPath", AnyStatic)!;
+        string origConfigPath = (string)configProp.GetValue(null)!;
+        string tempConfig = Path.Combine(Path.GetTempPath(), "ds-altspace-test-" + Guid.NewGuid().ToString("N") + ".json");
+
+        Window? winA = null;
+        Window? winB = null;
+        IDisposable? hkA = null;
+        IntPtr hwndB = IntPtr.Zero;
+        bool bClaimed = false;
+
+        try
+        {
+            configProp.SetValue(null, tempConfig);
+
+            var shouldYield = priType.GetMethod("ShouldYieldForProcess", AnyStatic)!;
+            var setExcluded = priType.GetMethod("SetProcessExcluded", AnyStatic)!;
+            var setEnabled = priType.GetMethod("SetEnabled", AnyStatic)!;
+            var reloadMethod = priType.GetMethod("ReloadFromDisk", AnyStatic)!;
+            var ptParser = priType.GetMethod("IsPowerToysRunUsingAltSpaceFromJson", AnyStatic)!;
+
+            bool Yield(string? name) => (bool)shouldYield.Invoke(null, new object?[] { name })!;
+
+            Check(Yield("mstsc"), "Must yield Alt+Space to mstsc");
+            Check(Yield("photoshop.exe"), "Must yield Alt+Space to photoshop.exe");
+            Check(Yield("WindowsTerminal"), "Must yield Alt+Space to WindowsTerminal");
+            Check(Yield("figma"), "Must yield Alt+Space to figma");
+            Check(!Yield("notepad"), "Must allow Alt+Space in standard notepad");
+            Check(!Yield("chrome"), "Must allow Alt+Space in standard chrome by default");
+            Check(!Yield("DeskSpace"), "Must allow Alt+Space in DeskSpace itself");
+
+            setExcluded.Invoke(null, new object?[] { "mycustomapp.exe", true });
+            reloadMethod.Invoke(null, null);
+            Check(Yield("mycustomapp"), "Custom excluded app must yield after disk reload");
+
+            setExcluded.Invoke(null, new object?[] { "windowsterminal", false });
+            reloadMethod.Invoke(null, null);
+            Check(!Yield("windowsterminal"), "Override allow must let windowsterminal use DeskSpace Alt+Space");
+
+            setEnabled.Invoke(null, new object?[] { false });
+            Check(Yield("notepad"), "Disabled Alt+Space hotkey must yield even for notepad");
+            setEnabled.Invoke(null, new object?[] { true });
+            Check(!Yield("notepad"), "Re-enabled Alt+Space hotkey must allow notepad again");
+
+            string ptAltSpace = @"{""properties"":{""open_powerlauncher"":{""win"":false,""ctrl"":false,""alt"":true,""shift"":false,""code"":32}}}";
+            string ptOther = @"{""properties"":{""open_powerlauncher"":{""win"":false,""ctrl"":true,""alt"":false,""shift"":false,""code"":32}}}";
+            Check((bool)ptParser.Invoke(null, new object?[] { ptAltSpace })!,
+                "PowerToys Run Alt+Space JSON must be detected");
+            Check(!(bool)ptParser.Invoke(null, new object?[] { ptOther })!,
+                "Rebound PowerToys Run JSON must not be flagged as Alt+Space");
+            Check(!(bool)ptParser.Invoke(null, new object?[] { null })!,
+                "Null PowerToys Run JSON must return false");
+
+            winA = new Window { Width = 60, Height = 60, Left = -32000, Top = -32000, ShowInTaskbar = false, WindowStyle = WindowStyle.None, ShowActivated = false };
+            winB = new Window { Width = 60, Height = 60, Left = -32000, Top = -32000, ShowInTaskbar = false, WindowStyle = WindowStyle.None, ShowActivated = false };
+            winA.Show();
+            winB.Show();
+
+            IntPtr hwndA = new WindowInteropHelper(winA).Handle;
+            hwndB = new WindowInteropHelper(winB).Handle;
+
+            bool freeBeforeAttach = RegisterHotKey(hwndB, 0x5599, 0x0001u, 0x20u);
+            if (freeBeforeAttach)
+                UnregisterHotKey(hwndB, 0x5599);
+
+            var ctor = hkType.GetConstructors(AnyInstance).First(c =>
+                c.GetParameters().Length == 5 &&
+                c.GetParameters()[1].ParameterType == typeof(Action<string?>));
+            hkA = (IDisposable)ctor.Invoke(new object?[]
+            {
+                winA,
+                (Action<string?>)(_ => { }),
+                (Action)(() => { }),
+                (Action)(() => { }),
+                (Action)(() => { })
+            });
+
+            var probeMethod = hkType.GetMethod("IsGlobalAltSpaceClaimedByOtherApp", AnyStatic)!;
+            if (freeBeforeAttach)
+            {
+                bClaimed = RegisterHotKey(hwndB, 0x5599, 0x0001u, 0x20u);
+                Check(bClaimed, "DeskSpaceGlobalHotkeysV380 must NOT permanently claim OS RegisterHotKey(Alt+Space)");
+                Check((bool)probeMethod.Invoke(null, new object[] { hwndA })!,
+                    "Probe must detect Window B claiming global Alt+Space");
+                UnregisterHotKey(hwndB, 0x5599);
+                bClaimed = false;
+                Check(!(bool)probeMethod.Invoke(null, new object[] { hwndA })!,
+                    "Probe must clear after Window B unregisters global Alt+Space");
+            }
+            else
+            {
+                Check((bool)probeMethod.Invoke(null, new object[] { hwndA })!,
+                    "Probe must report global Alt+Space claimed when another process already holds it");
+            }
+        }
+        finally
+        {
+            if (bClaimed && hwndB != IntPtr.Zero)
+                try { UnregisterHotKey(hwndB, 0x5599); } catch { }
+            try { hkA?.Dispose(); } catch { }
+            try { winB?.Close(); } catch { }
+            try { winA?.Close(); } catch { }
+            try { configProp.SetValue(null, origConfigPath); } catch { }
+            try { if (File.Exists(tempConfig)) File.Delete(tempConfig); } catch { }
+        }
+    }
+
     [STAThread]
     private static int Main()
     {
@@ -3120,6 +3248,7 @@ internal static class Program
             TestNoiseFilteringIsolationAndSyncV380(asm);
             TestDonutThemeMixesTransitionsAndCalloutV380(asm);
             TestWidgetSettingsStartupPersistenceAndRecentSaveV380(asm);
+            TestAltSpaceOnlyAndPriorityV380(asm);
             TestPinnedAppSearchDisposeUnloadV380(asm);
             TestColorPaletteContrastAndHeroV380(asm);
             TestVaultProV380(asm);

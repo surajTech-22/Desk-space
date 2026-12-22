@@ -2,9 +2,11 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
+using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
@@ -36,28 +38,699 @@ internal sealed record CommandSearchHit(
     Action<Window?> Run,
     string? CopyValue = null);
 
+internal sealed class AltSpacePriorityConfigV380
+{
+    public bool Enabled { get; set; } = true;
+    public List<string> ExcludedProcesses { get; set; } = new();
+    public List<string> OverrideAllowProcesses { get; set; } = new();
+}
+
+internal static class DeskSpaceAltSpacePriorityV380
+{
+    private static readonly object ConfigLock = new();
+    private static string _configPath = Path.Combine(WorkspaceStore.Root, "alt-space-priority-v380.json");
+    private static AltSpacePriorityConfigV380? _cachedConfig;
+    private static string? _cachedForPath;
+
+    // Apps where Alt+Space commonly controls remote desktops, VMs, canvas zoom, or native terminal menus.
+    internal static readonly IReadOnlyList<string> BuiltInPriorityCategories = new[]
+    {
+        "Apps that register Alt+Space globally via Windows (PowerToys Run, launchers, clipboard tools)",
+        "Fullscreen apps, games & presentation mode (auto-detected via OS notification state)",
+        "Remote Desktop & VMs (mstsc, msrdc, vmware, virtualboxvm, anydesk, teamviewer, rustdesk, parsec, vncviewer, wfica32)",
+        "Design & Creative (photoshop, illustrator, indesign, afterfx, premiere, figma, affinity*, krita, gimp, blender, inkscape, coreldrw)",
+        "Terminals & Editors (windowsterminal/wt, emacs, mintty, wezterm-gui, alacritty, kitty, conemu)"
+    };
+
+    private static readonly HashSet<string> DefaultPriorityProcesses = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "mstsc", "msrdc", "vmware", "vmplayer", "vmware-vmx", "virtualboxvm", "vmconnect",
+        "anydesk", "teamviewer", "rustdesk", "parsec", "parsecd", "moonlight", "vncviewer", "tvnviewer", "wfica32",
+        "photoshop", "illustrator", "indesign", "afterfx", "premiere", "adobe premiere pro",
+        "figma", "affinityphoto2", "affinitydesigner2", "affinitypublisher2",
+        "clipstudiopaint", "krita", "gimp", "gimp-2.10", "blender", "inkscape", "coreldrw",
+        "windowsterminal", "wt", "emacs", "runemacs", "mintty", "wezterm-gui", "alacritty", "kitty", "conemu", "conemu64"
+    };
+
+    internal static string ConfigPath
+    {
+        get
+        {
+            lock (ConfigLock)
+                return _configPath;
+        }
+        set
+        {
+            if (string.IsNullOrWhiteSpace(value))
+                return;
+            lock (ConfigLock)
+            {
+                _configPath = value;
+                _cachedConfig = null;
+                _cachedForPath = null;
+            }
+        }
+    }
+
+    internal static string NormalizeProcessName(string? name)
+    {
+        if (string.IsNullOrWhiteSpace(name))
+            return string.Empty;
+        string trimmed = name.Trim();
+        try
+        {
+            if (trimmed.Contains(Path.DirectorySeparatorChar) || trimmed.Contains(Path.AltDirectorySeparatorChar))
+                trimmed = Path.GetFileName(trimmed);
+        }
+        catch
+        {
+        }
+        if (trimmed.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+            trimmed = trimmed.Substring(0, trimmed.Length - 4);
+        return trimmed.Trim();
+    }
+
+    private static AltSpacePriorityConfigV380 GetConfigNoLock()
+    {
+        if (_cachedConfig != null && string.Equals(_cachedForPath, _configPath, StringComparison.OrdinalIgnoreCase))
+            return _cachedConfig;
+
+        var loaded = LoadFromDiskNoLock(_configPath);
+        _cachedConfig = loaded;
+        _cachedForPath = _configPath;
+        return loaded;
+    }
+
+    internal static void ReloadFromDisk()
+    {
+        lock (ConfigLock)
+        {
+            _cachedConfig = LoadFromDiskNoLock(_configPath);
+            _cachedForPath = _configPath;
+        }
+    }
+
+    private static AltSpacePriorityConfigV380 LoadFromDiskNoLock(string path)
+    {
+        try
+        {
+            if (File.Exists(path))
+            {
+                using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                using var sr = new StreamReader(fs, Encoding.UTF8);
+                var parsed = JsonSerializer.Deserialize<AltSpacePriorityConfigV380>(sr.ReadToEnd());
+                if (parsed != null)
+                {
+                    parsed.ExcludedProcesses = (parsed.ExcludedProcesses ?? new())
+                        .Select(NormalizeProcessName)
+                        .Where(s => !string.IsNullOrEmpty(s))
+                        .Distinct(StringComparer.OrdinalIgnoreCase)
+                        .OrderBy(s => s, StringComparer.OrdinalIgnoreCase)
+                        .ToList();
+                    parsed.OverrideAllowProcesses = (parsed.OverrideAllowProcesses ?? new())
+                        .Select(NormalizeProcessName)
+                        .Where(s => !string.IsNullOrEmpty(s))
+                        .Distinct(StringComparer.OrdinalIgnoreCase)
+                        .OrderBy(s => s, StringComparer.OrdinalIgnoreCase)
+                        .ToList();
+                    return parsed;
+                }
+            }
+        }
+        catch
+        {
+        }
+        return new AltSpacePriorityConfigV380();
+    }
+
+    private static void SaveConfigNoLock(AltSpacePriorityConfigV380 cfg)
+    {
+        _cachedConfig = cfg;
+        _cachedForPath = _configPath;
+        string target = _configPath;
+        string tmp = target + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            string? dir = Path.GetDirectoryName(target);
+            if (!string.IsNullOrEmpty(dir))
+                Directory.CreateDirectory(dir);
+            File.WriteAllText(tmp, JsonSerializer.Serialize(cfg, new JsonSerializerOptions { WriteIndented = true }), new UTF8Encoding(false));
+            for (int attempt = 0; attempt < 4; attempt++)
+            {
+                try
+                {
+                    File.Move(tmp, target, true);
+                    return;
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    if (attempt == 3)
+                        return;
+                    Thread.Sleep(20 * (attempt + 1));
+                }
+            }
+        }
+        catch
+        {
+        }
+        finally
+        {
+            try
+            {
+                if (File.Exists(tmp))
+                    File.Delete(tmp);
+            }
+            catch
+            {
+            }
+        }
+    }
+
+    internal static bool IsEnabled()
+    {
+        lock (ConfigLock)
+            return GetConfigNoLock().Enabled;
+    }
+
+    internal static void SetEnabled(bool enabled)
+    {
+        lock (ConfigLock)
+        {
+            var cfg = GetConfigNoLock();
+            cfg.Enabled = enabled;
+            SaveConfigNoLock(cfg);
+        }
+    }
+
+    internal static IReadOnlyList<string> GetCustomExcludedProcesses()
+    {
+        lock (ConfigLock)
+            return GetConfigNoLock().ExcludedProcesses.ToList();
+    }
+
+    internal static bool IsProcessExcluded(string? processName)
+    {
+        string norm = NormalizeProcessName(processName);
+        if (string.IsNullOrEmpty(norm) || string.Equals(norm, "deskspace", StringComparison.OrdinalIgnoreCase))
+            return false;
+        lock (ConfigLock)
+        {
+            var cfg = GetConfigNoLock();
+            if (cfg.OverrideAllowProcesses.Contains(norm, StringComparer.OrdinalIgnoreCase))
+                return false;
+            return cfg.ExcludedProcesses.Contains(norm, StringComparer.OrdinalIgnoreCase) ||
+                   DefaultPriorityProcesses.Contains(norm);
+        }
+    }
+
+    internal static void SetProcessExcluded(string processName, bool excluded)
+    {
+        string norm = NormalizeProcessName(processName);
+        if (string.IsNullOrEmpty(norm) || string.Equals(norm, "deskspace", StringComparison.OrdinalIgnoreCase))
+            return;
+
+        lock (ConfigLock)
+        {
+            var cfg = GetConfigNoLock();
+            cfg.ExcludedProcesses.RemoveAll(x => string.Equals(x, norm, StringComparison.OrdinalIgnoreCase));
+            cfg.OverrideAllowProcesses.RemoveAll(x => string.Equals(x, norm, StringComparison.OrdinalIgnoreCase));
+            if (excluded)
+            {
+                cfg.ExcludedProcesses.Add(norm);
+                cfg.ExcludedProcesses.Sort(StringComparer.OrdinalIgnoreCase);
+            }
+            else if (DefaultPriorityProcesses.Contains(norm))
+            {
+                cfg.OverrideAllowProcesses.Add(norm);
+                cfg.OverrideAllowProcesses.Sort(StringComparer.OrdinalIgnoreCase);
+            }
+            SaveConfigNoLock(cfg);
+        }
+    }
+
+    internal static void ResetDefaults()
+    {
+        lock (ConfigLock)
+            SaveConfigNoLock(new AltSpacePriorityConfigV380());
+    }
+
+    internal static bool ShouldYieldForProcess(string? processName)
+    {
+        lock (ConfigLock)
+        {
+            var cfg = GetConfigNoLock();
+            if (!cfg.Enabled)
+                return true;
+
+            string norm = NormalizeProcessName(processName);
+            if (string.IsNullOrEmpty(norm) || string.Equals(norm, "deskspace", StringComparison.OrdinalIgnoreCase))
+                return false;
+
+            if (cfg.OverrideAllowProcesses.Contains(norm, StringComparer.OrdinalIgnoreCase))
+                return false;
+
+            if (cfg.ExcludedProcesses.Contains(norm, StringComparer.OrdinalIgnoreCase))
+                return true;
+
+            return DefaultPriorityProcesses.Contains(norm);
+        }
+    }
+
+    internal static bool IsPowerToysRunUsingAltSpaceFromJson(string? json)
+    {
+        if (string.IsNullOrWhiteSpace(json))
+            return false;
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            if (doc.RootElement.ValueKind != JsonValueKind.Object)
+                return false;
+
+            JsonElement candidate = default;
+            bool found = false;
+            if (doc.RootElement.TryGetProperty("properties", out var props) &&
+                props.ValueKind == JsonValueKind.Object &&
+                TryGetPropertyCaseInsensitive(props, "open_powerlauncher", out candidate))
+            {
+                found = true;
+            }
+            else if (TryGetPropertyCaseInsensitive(doc.RootElement, "Hotkey", out candidate) ||
+                     TryGetPropertyCaseInsensitive(doc.RootElement, "ActivationShortcut", out candidate))
+            {
+                found = true;
+            }
+
+            if (!found || candidate.ValueKind != JsonValueKind.Object)
+                return false;
+
+            bool win = ReadBool(candidate, "win");
+            bool ctrl = ReadBool(candidate, "ctrl");
+            bool alt = ReadBool(candidate, "alt");
+            bool shift = ReadBool(candidate, "shift");
+            int code = ReadInt(candidate, "code");
+            return alt && !ctrl && !shift && !win && code == 0x20;
+        }
+        catch
+        {
+            return false;
+        }
+
+        static bool TryGetPropertyCaseInsensitive(JsonElement obj, string name, out JsonElement value)
+        {
+            foreach (var p in obj.EnumerateObject())
+            {
+                if (string.Equals(p.Name, name, StringComparison.OrdinalIgnoreCase))
+                {
+                    value = p.Value;
+                    return true;
+                }
+            }
+            value = default;
+            return false;
+        }
+
+        static bool ReadBool(JsonElement obj, string name)
+        {
+            if (TryGetPropertyCaseInsensitive(obj, name, out var el))
+            {
+                if (el.ValueKind == JsonValueKind.True) return true;
+                if (el.ValueKind == JsonValueKind.False) return false;
+            }
+            return false;
+        }
+
+        static int ReadInt(JsonElement obj, string name)
+        {
+            if (TryGetPropertyCaseInsensitive(obj, name, out var el) && el.ValueKind == JsonValueKind.Number && el.TryGetInt32(out int v))
+                return v;
+            return 0;
+        }
+    }
+
+    internal static bool DetectCompetingHookLauncherOwnsAltSpace()
+    {
+        try
+        {
+            string localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+            if (IsAnyProcessRunning("PowerToys.PowerLauncher"))
+            {
+                string settingsPath = Path.Combine(localAppData, "Microsoft", "PowerToys", "PowerToys Run", "settings.json");
+                if (!File.Exists(settingsPath))
+                    return true;
+                string raw = ReadSharedText(settingsPath);
+                if (IsPowerToysRunUsingAltSpaceFromJson(raw))
+                    return true;
+            }
+
+            if (IsAnyProcessRunning("PowerToys.CmdPalUI", "Microsoft.CmdPal.UI"))
+            {
+                string cmdPalPath = Path.Combine(localAppData, "Microsoft", "PowerToys", "CommandPalette", "settings.json");
+                if (File.Exists(cmdPalPath))
+                {
+                    string raw = ReadSharedText(cmdPalPath);
+                    if (IsPowerToysRunUsingAltSpaceFromJson(raw))
+                        return true;
+                }
+            }
+        }
+        catch
+        {
+        }
+        return false;
+
+        static bool IsAnyProcessRunning(params string[] names)
+        {
+            foreach (string name in names)
+            {
+                var procs = Process.GetProcessesByName(name);
+                try
+                {
+                    if (procs.Length > 0)
+                        return true;
+                }
+                finally
+                {
+                    foreach (var pr in procs)
+                        pr.Dispose();
+                }
+            }
+            return false;
+        }
+
+        static string ReadSharedText(string path)
+        {
+            using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            using var sr = new StreamReader(fs, Encoding.UTF8);
+            return sr.ReadToEnd();
+        }
+    }
+
+    internal static void ShowPriorityManager(Window? owner, string? suggestedProcess = null)
+    {
+        ReloadFromDisk();
+        var p = DeskSpaceDesignV283.Current;
+        var win = DeskSpaceFluentBackdropV380.CreateModernWindow(
+            "DeskSpace · Alt+Space App Priority", 620, 560, owner, transient: false);
+
+        var root = new DockPanel { Margin = new Thickness(18) };
+        var footer = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            HorizontalAlignment = HorizontalAlignment.Right,
+            Margin = new Thickness(0, 14, 0, 0)
+        };
+        var resetBtn = DeskSpaceFluentBackdropV380.CreatePillButton("Reset Defaults", () =>
+        {
+            ResetDefaults();
+            win.Close();
+            ShowPriorityManager(owner, suggestedProcess);
+        });
+        resetBtn.Margin = new Thickness(0, 0, 10, 0);
+        var closeBtn = DeskSpaceFluentBackdropV380.CreatePillButton("Done", () => win.Close(), primary: true);
+        footer.Children.Add(resetBtn);
+        footer.Children.Add(closeBtn);
+        DockPanel.SetDock(footer, Dock.Bottom);
+        root.Children.Add(footer);
+
+        var stack = new StackPanel();
+        var header = DeskSpaceFluentBackdropV380.CreateSectionHeader("Alt+Space Hotkey & App Priority", p);
+        stack.Children.Add(header);
+
+        var enabledCheck = new CheckBox
+        {
+            Content = "Enable global Alt+Space shortcut for DeskSpace Command Bar",
+            IsChecked = IsEnabled(),
+            Foreground = DeskSpaceDesignV283.Solid(p.Text),
+            FontSize = 13.5,
+            FontWeight = FontWeights.SemiBold,
+            Margin = new Thickness(0, 4, 0, 6)
+        };
+        enabledCheck.Checked += (_, _) => SetEnabled(true);
+        enabledCheck.Unchecked += (_, _) => SetEnabled(false);
+        stack.Children.Add(enabledCheck);
+
+        stack.Children.Add(new TextBlock
+        {
+            Text = "Whenever an app below or an active system-wide Alt+Space launcher (such as PowerToys Run), fullscreen app, open menu, VM, terminal, or design app is active, DeskSpace lets that app handle Alt+Space first.",
+            TextWrapping = TextWrapping.Wrap,
+            Foreground = DeskSpaceDesignV283.Solid(p.Muted),
+            FontSize = 12,
+            Margin = new Thickness(0, 0, 0, 12)
+        });
+
+        string normalizedSuggestion = NormalizeProcessName(suggestedProcess);
+        if (!string.IsNullOrEmpty(normalizedSuggestion) &&
+            !string.Equals(normalizedSuggestion, "deskspace", StringComparison.OrdinalIgnoreCase))
+        {
+            bool currentlyExcluded = IsProcessExcluded(normalizedSuggestion);
+            var quickBtn = DeskSpaceFluentBackdropV380.CreatePillButton(
+                currentlyExcluded
+                    ? $"Allow DeskSpace Alt+Space inside '{normalizedSuggestion}'"
+                    : $"Prioritize '{normalizedSuggestion}' for Alt+Space first",
+                () =>
+                {
+                    SetProcessExcluded(normalizedSuggestion, !currentlyExcluded);
+                    win.Close();
+                    ShowPriorityManager(owner, suggestedProcess);
+                });
+            quickBtn.HorizontalAlignment = HorizontalAlignment.Left;
+            quickBtn.Margin = new Thickness(0, 0, 0, 12);
+            stack.Children.Add(quickBtn);
+        }
+
+        var listBox = new ListBox
+        {
+            Height = 140,
+            Margin = new Thickness(0, 6, 0, 8)
+        };
+        DeskSpaceDesignV283.Selection(listBox, p);
+
+        void RefreshList()
+        {
+            listBox.Items.Clear();
+            foreach (string proc in GetCustomExcludedProcesses())
+                listBox.Items.Add(proc);
+        }
+        RefreshList();
+
+        var inputRow = new DockPanel { Margin = new Thickness(0, 0, 0, 8), LastChildFill = true };
+        var procInput = new TextBox
+        {
+            ToolTip = "Enter process name without path (e.g. code, chrome, excel, antigravity)"
+        };
+        DeskSpaceDesignV283.Input(procInput, p);
+        void AddProcessFromInput()
+        {
+            string name = NormalizeProcessName(procInput.Text);
+            if (string.IsNullOrEmpty(name))
+                return;
+            SetProcessExcluded(name, true);
+            procInput.Clear();
+            RefreshList();
+        }
+
+        var addBtn = DeskSpaceFluentBackdropV380.CreatePillButton("Add App", AddProcessFromInput, primary: true);
+        addBtn.Margin = new Thickness(8, 0, 0, 0);
+        DockPanel.SetDock(addBtn, Dock.Right);
+        inputRow.Children.Add(addBtn);
+        inputRow.Children.Add(procInput);
+
+        procInput.KeyDown += (_, e) =>
+        {
+            if (e.Key == Key.Enter)
+            {
+                AddProcessFromInput();
+                e.Handled = true;
+            }
+        };
+
+        var customHeader = new DockPanel { Margin = new Thickness(0, 4, 0, 2) };
+        var removeBtn = DeskSpaceFluentBackdropV380.CreatePillButton("Remove Selected", () =>
+        {
+            if (listBox.SelectedItem is string sel)
+            {
+                SetProcessExcluded(sel, false);
+                RefreshList();
+            }
+        });
+        DockPanel.SetDock(removeBtn, Dock.Right);
+        customHeader.Children.Add(removeBtn);
+        customHeader.Children.Add(new TextBlock
+        {
+            Text = "Custom prioritized apps (DeskSpace yields Alt+Space to these):",
+            Foreground = DeskSpaceDesignV283.Solid(p.Text),
+            FontWeight = FontWeights.SemiBold,
+            VerticalAlignment = VerticalAlignment.Center
+        });
+
+        var builtInBlock = new StackPanel { Margin = new Thickness(0, 12, 0, 0) };
+        builtInBlock.Children.Add(new TextBlock
+        {
+            Text = "Built-in automatic yield rules:",
+            Foreground = DeskSpaceDesignV283.Solid(p.Text),
+            FontWeight = FontWeights.SemiBold,
+            Margin = new Thickness(0, 0, 0, 4)
+        });
+        foreach (string cat in BuiltInPriorityCategories)
+        {
+            builtInBlock.Children.Add(new TextBlock
+            {
+                Text = "• " + cat,
+                Foreground = DeskSpaceDesignV283.Solid(p.Muted),
+                FontSize = 11.5,
+                TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(4, 1, 0, 1)
+            });
+        }
+
+        stack.Children.Add(inputRow);
+        stack.Children.Add(customHeader);
+        stack.Children.Add(listBox);
+        stack.Children.Add(builtInBlock);
+
+        var scroller = new ScrollViewer
+        {
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            Content = stack
+        };
+        root.Children.Add(scroller);
+        win.Content = root;
+        DeskSpaceFluentBackdropV380.ApplyFadeEntrance(root);
+        win.Show();
+        win.Activate();
+    }
+}
+
 internal sealed class DeskSpaceGlobalHotkeysV380 : IDisposable
 {
     private const uint MOD_ALT = 0x0001;
     private const uint MOD_CONTROL = 0x0002;
-    private const uint MOD_SHIFT = 0x0004;
     private const uint MOD_NOREPEAT = 0x4000;
     private const int WM_HOTKEY = 0x0312;
+    private const int WH_KEYBOARD_LL = 13;
+    private const int WM_KEYDOWN = 0x0100;
+    private const int WM_KEYUP = 0x0101;
+    private const int WM_SYSKEYDOWN = 0x0104;
+    private const int WM_SYSKEYUP = 0x0105;
+    private const uint LLKHF_INJECTED = 0x00000010;
+    private const uint LLKHF_ALTDOWN = 0x00000020;
+    private const uint VK_SHIFT = 0x10;
+    private const uint VK_CONTROL = 0x11;
+    private const uint VK_MENU = 0x12;
+    private const uint VK_SPACE = 0x20;
+    private const uint VK_LWIN = 0x5B;
+    private const uint VK_RWIN = 0x5C;
+    private const uint VK_LMENU = 0xA4;
+    private const uint VK_RMENU = 0xA5;
+    private const ushort VK_UNASSIGNED_MASK = 0xE8;
+    private const uint INPUT_KEYBOARD = 1;
+    private const uint KEYEVENTF_KEYUP = 0x0002;
+    private const uint GUI_INMENUMODE = 0x00000004;
+    private const uint GUI_POPUPMENUMODE = 0x00000010;
+    private const uint GUI_SYSTEMMENUMODE = 0x00000008;
+    private const uint PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
 
     internal const int HotkeyAltSpaceId = 0x4454;
-    internal const int HotkeyCommandBarId = 0x4455;
     internal const int HotkeySnipId = 0x4456;
     internal const int HotkeyTopmostId = 0x4457;
     internal const int HotkeySnapZonesId = 0x4458;
+    internal const int HotkeyAltSpaceProbeId = 0x4459;
+
+    private delegate IntPtr LowLevelKeyboardProc(int nCode, IntPtr wParam, IntPtr lParam);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct KBDLLHOOKSTRUCT
+    {
+        public uint vkCode;
+        public uint scanCode;
+        public uint flags;
+        public uint time;
+        public IntPtr dwExtraInfo;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct RECT
+    {
+        public int Left;
+        public int Top;
+        public int Right;
+        public int Bottom;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct GUITHREADINFO
+    {
+        public int cbSize;
+        public uint flags;
+        public IntPtr hwndActive;
+        public IntPtr hwndFocus;
+        public IntPtr hwndCapture;
+        public IntPtr hwndMenuOwner;
+        public IntPtr hwndMoveSize;
+        public IntPtr hwndCaret;
+        public RECT rcCaret;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MOUSEINPUT
+    {
+        public int dx;
+        public int dy;
+        public uint mouseData;
+        public uint dwFlags;
+        public uint time;
+        public IntPtr dwExtraInfo;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct KEYBDINPUT
+    {
+        public ushort wVk;
+        public ushort wScan;
+        public uint dwFlags;
+        public uint time;
+        public IntPtr dwExtraInfo;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct HARDWAREINPUT
+    {
+        public uint uMsg;
+        public ushort wParamL;
+        public ushort wParamH;
+    }
+
+    [StructLayout(LayoutKind.Explicit)]
+    private struct InputUnion
+    {
+        [FieldOffset(0)] public MOUSEINPUT mi;
+        [FieldOffset(0)] public KEYBDINPUT ki;
+        [FieldOffset(0)] public HARDWAREINPUT hi;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct INPUT
+    {
+        public uint type;
+        public InputUnion U;
+    }
+
+    internal static int NativeInputStructSize => Marshal.SizeOf<INPUT>();
 
     private readonly Window _owner;
-    private readonly Action _openCommandBar;
+    private readonly Action<string?> _openCommandBar;
     private readonly Action _startSnip;
     private readonly Action _toggleTopmost;
     private readonly Action _showSnapZones;
     private readonly HashSet<int> _registeredIds = new();
     private HwndSource? _hwndSource;
     private IntPtr _hwnd;
+    private IntPtr _keyboardHook;
+    private LowLevelKeyboardProc? _keyboardHookProc;
+    private DispatcherTimer? _competingCheckTimer;
+    private volatile bool _competingHookLauncherOwnsAltSpace;
+    private volatile bool _altSpaceSwallowedDown;
     private bool _disposed;
 
     [DllImport("user32.dll", SetLastError = true)]
@@ -68,9 +741,67 @@ internal sealed class DeskSpaceGlobalHotkeysV380 : IDisposable
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool UnregisterHotKey(IntPtr hWnd, int id);
 
+    [DllImport("user32.dll", CharSet = CharSet.Auto, SetLastError = true)]
+    private static extern IntPtr SetWindowsHookEx(int idHook, LowLevelKeyboardProc lpfn, IntPtr hMod, uint dwThreadId);
+
+    [DllImport("user32.dll", CharSet = CharSet.Auto, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool UnhookWindowsHookEx(IntPtr hhk);
+
+    [DllImport("user32.dll", CharSet = CharSet.Auto, SetLastError = true)]
+    private static extern IntPtr CallNextHookEx(IntPtr hhk, int nCode, IntPtr wParam, IntPtr lParam);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Auto, SetLastError = true)]
+    private static extern IntPtr GetModuleHandle(string? lpModuleName);
+
+    [DllImport("user32.dll")]
+    private static extern short GetAsyncKeyState(int vKey);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetForegroundWindow();
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
+
+    [DllImport("user32.dll", SetLastError = true, CharSet = CharSet.Auto)]
+    private static extern IntPtr FindWindowEx(IntPtr hwndParent, IntPtr hwndChildAfter, string? lpszClass, string? lpszWindow);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetGUIThreadInfo(uint idThread, ref GUITHREADINFO lpgui);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern uint SendInput(uint nInputs, INPUT[] pInputs, int cbSize);
+
+    [DllImport("shell32.dll")]
+    private static extern int SHQueryUserNotificationState(out int pquns);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern IntPtr OpenProcess(uint dwDesiredAccess, [MarshalAs(UnmanagedType.Bool)] bool bInheritHandle, uint dwProcessId);
+
+    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool QueryFullProcessImageName(IntPtr hProcess, uint dwFlags, StringBuilder lpExeName, ref int lpdwSize);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool CloseHandle(IntPtr hObject);
+
     internal DeskSpaceGlobalHotkeysV380(
         Window owner,
         Action openCommandBar,
+        Action startSnip,
+        Action toggleTopmost,
+        Action showSnapZones)
+        : this(owner, _ => openCommandBar(), startSnip, toggleTopmost, showSnapZones)
+    {
+        if (openCommandBar == null)
+            throw new ArgumentNullException(nameof(openCommandBar));
+    }
+
+    internal DeskSpaceGlobalHotkeysV380(
+        Window owner,
+        Action<string?> openCommandBar,
         Action startSnip,
         Action toggleTopmost,
         Action showSnapZones)
@@ -111,11 +842,236 @@ internal sealed class DeskSpaceGlobalHotkeysV380 : IDisposable
         _hwndSource = HwndSource.FromHwnd(hwnd);
         _hwndSource?.AddHook(WndProc);
 
-        TryRegister(HotkeyAltSpaceId, MOD_ALT | MOD_NOREPEAT, 0x20);                 // Alt+Space (graceful if taken)
-        TryRegister(HotkeyCommandBarId, MOD_CONTROL | MOD_SHIFT | MOD_NOREPEAT, 0x50); // Ctrl+Shift+P
-        TryRegister(HotkeySnipId, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, 0x45);         // Ctrl+Alt+E
-        TryRegister(HotkeyTopmostId, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, 0x54);      // Ctrl+Alt+T
-        TryRegister(HotkeySnapZonesId, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, 0x5A);    // Ctrl+Alt+Z
+        DeskSpaceAltSpacePriorityV380.ReloadFromDisk();
+
+        // Alt+Space uses a non-blocking low-level keyboard hook that prioritizes any app
+        // using Alt+Space globally or per-app rules before DeskSpace opens (secondary shortcut removed).
+        _keyboardHookProc = LowLevelKeyboardCallback;
+        IntPtr hMod = IntPtr.Zero;
+        try
+        {
+            using var curProcess = Process.GetCurrentProcess();
+            using var curModule = curProcess.MainModule;
+            hMod = curModule != null ? GetModuleHandle(curModule.ModuleName) : GetModuleHandle(null);
+        }
+        catch
+        {
+            hMod = GetModuleHandle(null);
+        }
+
+        _keyboardHook = SetWindowsHookEx(WH_KEYBOARD_LL, _keyboardHookProc, hMod, 0);
+        if (_keyboardHook == IntPtr.Zero)
+        {
+            TryRegister(HotkeyAltSpaceId, MOD_ALT | MOD_NOREPEAT, VK_SPACE); // Fallback only if LL hook unavailable
+        }
+        else
+        {
+            RefreshCompetingLauncherStateAsync();
+            _competingCheckTimer = new DispatcherTimer(DispatcherPriority.Background, _owner.Dispatcher)
+            {
+                Interval = TimeSpan.FromSeconds(10)
+            };
+            _competingCheckTimer.Tick += (_, _) => RefreshCompetingLauncherStateAsync();
+            _competingCheckTimer.Start();
+        }
+
+        TryRegister(HotkeySnipId, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, 0x45);      // Ctrl+Alt+E
+        TryRegister(HotkeyTopmostId, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, 0x54);   // Ctrl+Alt+T
+        TryRegister(HotkeySnapZonesId, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, 0x5A); // Ctrl+Alt+Z
+    }
+
+    private void RefreshCompetingLauncherStateAsync()
+    {
+        if (_disposed)
+            return;
+        _ = Task.Run(() =>
+        {
+            bool claimed = DeskSpaceAltSpacePriorityV380.DetectCompetingHookLauncherOwnsAltSpace();
+            if (!_disposed)
+                _competingHookLauncherOwnsAltSpace = claimed;
+        });
+    }
+
+    internal static bool IsGlobalAltSpaceClaimedByOtherApp(IntPtr probeHwnd)
+    {
+        if (probeHwnd == IntPtr.Zero)
+            return false;
+        try
+        {
+            if (RegisterHotKey(probeHwnd, HotkeyAltSpaceProbeId, MOD_ALT, VK_SPACE))
+            {
+                UnregisterHotKey(probeHwnd, HotkeyAltSpaceProbeId);
+                return false;
+            }
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static bool IsKeyDown(uint vk) => (GetAsyncKeyState((int)vk) & 0x8000) != 0;
+
+    private static string? TryGetForegroundProcessName(IntPtr fgHwnd, uint fgPid)
+    {
+        if (fgPid == 0)
+            return null;
+
+        string? proc = QueryProcessNameByPid(fgPid);
+        if (string.Equals(proc, "ApplicationFrameHost", StringComparison.OrdinalIgnoreCase) && fgHwnd != IntPtr.Zero)
+        {
+            IntPtr coreWin = FindWindowEx(fgHwnd, IntPtr.Zero, "Windows.UI.Core.CoreWindow", null);
+            if (coreWin != IntPtr.Zero)
+            {
+                _ = GetWindowThreadProcessId(coreWin, out uint childPid);
+                if (childPid != 0 && childPid != fgPid)
+                {
+                    string? uwpProc = QueryProcessNameByPid(childPid);
+                    if (!string.IsNullOrEmpty(uwpProc))
+                        return uwpProc;
+                }
+            }
+        }
+        return proc;
+    }
+
+    private static string? QueryProcessNameByPid(uint pid)
+    {
+        IntPtr hProc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid);
+        if (hProc == IntPtr.Zero)
+            return null;
+        try
+        {
+            var sb = new StringBuilder(512);
+            int cap = sb.Capacity;
+            if (!QueryFullProcessImageName(hProc, 0, sb, ref cap) || cap <= 0)
+                return null;
+            return Path.GetFileNameWithoutExtension(sb.ToString());
+        }
+        catch
+        {
+            return null;
+        }
+        finally
+        {
+            CloseHandle(hProc);
+        }
+    }
+
+    private static void SendUnassignedAltMaskKey()
+    {
+        try
+        {
+            var inputs = new INPUT[]
+            {
+                new INPUT
+                {
+                    type = INPUT_KEYBOARD,
+                    U = new InputUnion
+                    {
+                        ki = new KEYBDINPUT
+                        {
+                            wVk = VK_UNASSIGNED_MASK,
+                            dwFlags = KEYEVENTF_KEYUP
+                        }
+                    }
+                }
+            };
+            SendInput(1, inputs, NativeInputStructSize);
+        }
+        catch
+        {
+        }
+    }
+
+    private IntPtr LowLevelKeyboardCallback(int nCode, IntPtr wParam, IntPtr lParam)
+    {
+        if (nCode < 0 || _disposed)
+            return CallNextHookEx(_keyboardHook, nCode, wParam, lParam);
+
+        int msg = wParam.ToInt32();
+        var kb = Marshal.PtrToStructure<KBDLLHOOKSTRUCT>(lParam);
+
+        if ((msg == WM_KEYUP || msg == WM_SYSKEYUP) &&
+            (kb.vkCode == VK_LMENU || kb.vkCode == VK_RMENU || kb.vkCode == VK_MENU))
+        {
+            _altSpaceSwallowedDown = false;
+            return CallNextHookEx(_keyboardHook, nCode, wParam, lParam);
+        }
+
+        if (kb.vkCode != VK_SPACE)
+            return CallNextHookEx(_keyboardHook, nCode, wParam, lParam);
+
+        if (msg == WM_KEYUP || msg == WM_SYSKEYUP)
+        {
+            if (_altSpaceSwallowedDown)
+            {
+                _altSpaceSwallowedDown = false;
+                return (IntPtr)1;
+            }
+            return CallNextHookEx(_keyboardHook, nCode, wParam, lParam);
+        }
+
+        if (msg != WM_SYSKEYDOWN && msg != WM_KEYDOWN)
+            return CallNextHookEx(_keyboardHook, nCode, wParam, lParam);
+
+        if ((kb.flags & LLKHF_INJECTED) != 0)
+            return CallNextHookEx(_keyboardHook, nCode, wParam, lParam);
+
+        bool altHeld = (kb.flags & LLKHF_ALTDOWN) != 0 || IsKeyDown(VK_MENU);
+        if (!altHeld || IsKeyDown(VK_CONTROL) || IsKeyDown(VK_SHIFT) || IsKeyDown(VK_LWIN) || IsKeyDown(VK_RWIN))
+            return CallNextHookEx(_keyboardHook, nCode, wParam, lParam);
+
+        if (_altSpaceSwallowedDown)
+            return (IntPtr)1;
+
+        if (!DeskSpaceAltSpacePriorityV380.IsEnabled())
+            return CallNextHookEx(_keyboardHook, nCode, wParam, lParam);
+
+        if (IsGlobalAltSpaceClaimedByOtherApp(_hwnd))
+            return CallNextHookEx(_keyboardHook, nCode, wParam, lParam);
+
+        if (_competingHookLauncherOwnsAltSpace)
+            return CallNextHookEx(_keyboardHook, nCode, wParam, lParam);
+
+        IntPtr fgHwnd = GetForegroundWindow();
+        uint fgPid = 0;
+        uint fgThreadId = fgHwnd != IntPtr.Zero ? GetWindowThreadProcessId(fgHwnd, out fgPid) : 0;
+        bool ownForeground = fgPid != 0 && fgPid == (uint)Environment.ProcessId;
+        string? fgProc = null;
+
+        if (!ownForeground)
+        {
+            if (fgThreadId != 0)
+            {
+                var gui = new GUITHREADINFO { cbSize = Marshal.SizeOf<GUITHREADINFO>() };
+                if (GetGUIThreadInfo(fgThreadId, ref gui) &&
+                    (gui.flags & (GUI_INMENUMODE | GUI_POPUPMENUMODE | GUI_SYSTEMMENUMODE)) != 0)
+                {
+                    return CallNextHookEx(_keyboardHook, nCode, wParam, lParam);
+                }
+            }
+
+            if (SHQueryUserNotificationState(out int quns) == 0 && (quns == 2 || quns == 3 || quns == 4))
+                return CallNextHookEx(_keyboardHook, nCode, wParam, lParam);
+
+            fgProc = TryGetForegroundProcessName(fgHwnd, fgPid);
+            if (DeskSpaceAltSpacePriorityV380.ShouldYieldForProcess(fgProc))
+                return CallNextHookEx(_keyboardHook, nCode, wParam, lParam);
+        }
+
+        _altSpaceSwallowedDown = true;
+        SendUnassignedAltMaskKey();
+        string? capturedFgProc = fgProc;
+        try
+        {
+            _owner.Dispatcher.BeginInvoke(() => _openCommandBar(capturedFgProc));
+        }
+        catch
+        {
+        }
+        return (IntPtr)1;
     }
 
     private void TryRegister(int id, uint mods, uint vk)
@@ -141,8 +1097,18 @@ internal sealed class DeskSpaceGlobalHotkeysV380 : IDisposable
                 switch (id)
                 {
                     case HotkeyAltSpaceId:
-                    case HotkeyCommandBarId:
-                        _openCommandBar();
+                        if (!DeskSpaceAltSpacePriorityV380.IsEnabled())
+                            break;
+                        IntPtr fgHwnd = GetForegroundWindow();
+                        uint fgPid = 0;
+                        if (fgHwnd != IntPtr.Zero)
+                            _ = GetWindowThreadProcessId(fgHwnd, out fgPid);
+                        string? fgProc = fgPid != 0 && fgPid != (uint)Environment.ProcessId
+                            ? TryGetForegroundProcessName(fgHwnd, fgPid)
+                            : null;
+                        if (DeskSpaceAltSpacePriorityV380.ShouldYieldForProcess(fgProc))
+                            break;
+                        _openCommandBar(fgProc);
                         handled = true;
                         break;
                     case HotkeySnipId:
@@ -174,6 +1140,19 @@ internal sealed class DeskSpaceGlobalHotkeysV380 : IDisposable
 
         _owner.SourceInitialized -= OnOwnerSourceInitialized;
         _owner.Closed -= OnOwnerClosed;
+
+        if (_competingCheckTimer != null)
+        {
+            try { _competingCheckTimer.Stop(); } catch { }
+            _competingCheckTimer = null;
+        }
+
+        if (_keyboardHook != IntPtr.Zero)
+        {
+            try { UnhookWindowsHookEx(_keyboardHook); } catch { }
+            _keyboardHook = IntPtr.Zero;
+        }
+        _keyboardHookProc = null;
 
         if (_hwndSource != null)
         {
@@ -1304,12 +2283,31 @@ internal static class DeskSpaceCommandBarV380
         main?.ShowFeatureDestinationV200(destination);
     }
 
-    internal static void Show(Window? owner, Func<Workspace>? workspaceProvider = null)
+    internal static string? LastTriggerProcessName { get; private set; }
+
+    internal static void Show(
+        Window? owner,
+        Func<Workspace>? workspaceProvider = null,
+        bool toggleIfOpen = false,
+        string? triggerForegroundProcess = null)
     {
+        string normalizedTrigger = DeskSpaceAltSpacePriorityV380.NormalizeProcessName(triggerForegroundProcess);
+        if (!string.IsNullOrEmpty(normalizedTrigger) &&
+            !string.Equals(normalizedTrigger, "deskspace", StringComparison.OrdinalIgnoreCase))
+        {
+            LastTriggerProcessName = normalizedTrigger;
+        }
+
         if (_activeBar != null)
         {
             try
             {
+                if (toggleIfOpen && _activeBar.IsVisible)
+                {
+                    _activeBar.Close();
+                    _activeBar = null;
+                    return;
+                }
                 _activeBar.Activate();
                 return;
             }

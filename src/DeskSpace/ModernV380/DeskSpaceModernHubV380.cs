@@ -83,6 +83,9 @@ internal static class DeskSpaceModernHubV380
             new PaletteCommandV380("v380.localai", "Local AI Copilot (Opt-In Ollama / BYOK)",
                 "Private summarize, OCR-to-CSV, reply drafts, rename patterns & Excel formulas",
                 "Tools", "", owner => DeskSpaceLocalAiV380.Show(owner)),
+            new PaletteCommandV380("v380.altspacepriority", "Alt+Space Hotkey Priority & App Exclusions",
+                "Yield Alt+Space to specific apps first or toggle global Alt+Space",
+                "Settings", "Alt+Space", owner => DeskSpaceAltSpacePriorityV380.ShowPriorityManager(owner, DeskSpaceCommandBarV380.LastTriggerProcessName)),
         });
 
         DeskSpaceBentoDashboardV380.RegisterToolShortcuts(new (string Label, string Tooltip, Action<Window?> Open)[]
@@ -163,7 +166,7 @@ internal static class DeskSpaceModernHubV380
             _hotkeyOwner = owner;
             _activeHotkeys = new DeskSpaceGlobalHotkeysV380(
                 owner,
-                openCommandBar: () => DeskSpaceCommandBarV380.Show(owner, ws),
+                openCommandBar: fgProc => DeskSpaceCommandBarV380.Show(owner, ws, toggleIfOpen: true, triggerForegroundProcess: fgProc),
                 startSnip: () => DeskSpaceScreenToolsV380.StartRegionSnip(owner, ws, null),
                 toggleTopmost: () => DeskSpaceWindowPowerV380.ToggleForegroundTopmost(out _, out _, out _),
                 showSnapZones: () => DeskSpaceSnapZonesV380.ShowSnapPickerForForeground());
@@ -218,8 +221,34 @@ internal static class DeskSpaceModernHubV380
         };
 
         var modernMenu = new Forms.ToolStripMenuItem("Modern Suite (V380)");
-        modernMenu.DropDownItems.Add("Command Bar (Alt+Space / Ctrl+Shift+P)", null,
+        modernMenu.DropDownItems.Add("Command Bar (Alt+Space)", null,
             (_, _) => owner.Dispatcher.Invoke(() => DeskSpaceCommandBarV380.Show(owner, ws)));
+        var altSpacePriorityMenu = new Forms.ToolStripMenuItem("Alt+Space App Priority");
+        altSpacePriorityMenu.DropDownOpening += (_, _) =>
+        {
+            altSpacePriorityMenu.DropDownItems.Clear();
+            DeskSpaceAltSpacePriorityV380.ReloadFromDisk();
+            bool enabled = DeskSpaceAltSpacePriorityV380.IsEnabled();
+            var toggleItem = new Forms.ToolStripMenuItem("Enable Alt+Space Command Bar Hotkey") { Checked = enabled };
+            toggleItem.Click += (_, _) => DeskSpaceAltSpacePriorityV380.SetEnabled(!DeskSpaceAltSpacePriorityV380.IsEnabled());
+            altSpacePriorityMenu.DropDownItems.Add(toggleItem);
+
+            string? lastApp = DeskSpaceCommandBarV380.LastTriggerProcessName;
+            if (!string.IsNullOrWhiteSpace(lastApp) &&
+                !string.Equals(lastApp, "deskspace", StringComparison.OrdinalIgnoreCase))
+            {
+                string capturedApp = lastApp;
+                bool excluded = DeskSpaceAltSpacePriorityV380.IsProcessExcluded(capturedApp);
+                var quickItem = new Forms.ToolStripMenuItem($"Prioritize '{capturedApp}' for Alt+Space") { Checked = excluded };
+                quickItem.Click += (_, _) => DeskSpaceAltSpacePriorityV380.SetProcessExcluded(capturedApp, !excluded);
+                altSpacePriorityMenu.DropDownItems.Add(quickItem);
+            }
+
+            altSpacePriorityMenu.DropDownItems.Add(new Forms.ToolStripSeparator());
+            altSpacePriorityMenu.DropDownItems.Add("Manage Alt+Space Priority Apps…", null,
+                (_, _) => owner.Dispatcher.Invoke(() => DeskSpaceAltSpacePriorityV380.ShowPriorityManager(owner, DeskSpaceCommandBarV380.LastTriggerProcessName)));
+        };
+        modernMenu.DropDownItems.Add(altSpacePriorityMenu);
         modernMenu.DropDownItems.Add("Information Collections (Synced)...", null,
             (_, _) => owner.Dispatcher.Invoke(() => DeskSpaceInformationTabV380.SelectOrOpen(owner)));
         modernMenu.DropDownItems.Add("Pinned App Files Browser...", null,
@@ -268,7 +297,7 @@ internal static class DeskSpaceModernHubV380
             ?? Application.Current?.MainWindow;
         Func<Workspace> ws = () => _latestWorkspaceProvider?.Invoke() ?? new WorkspaceStore().Load();
 
-        addButton("Command Bar (Alt+Space / Ctrl+Shift+P)",
+        addButton("Command Bar (Alt+Space)",
             "Spotlight-style launcher with instant math, GST calculator, unit/date conversion & fuzzy search.",
             () => DeskSpaceCommandBarV380.Show(owner, ws));
         addButton("Information Collections (Synced with Donut)",

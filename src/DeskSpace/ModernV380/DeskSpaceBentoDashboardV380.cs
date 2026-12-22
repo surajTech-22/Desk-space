@@ -127,7 +127,7 @@ internal static class DeskSpaceBentoDashboardV380
                 MinHeight = 46,
                 Margin = new Thickness(0, 0, 0, 14),
                 Cursor = Cursors.Hand,
-                ToolTip = "Open DeskSpace Command Bar (Alt+Space / Ctrl+Shift+P)",
+                ToolTip = "Open DeskSpace Command Bar (Alt+Space)",
                 Content = new DockPanel
                 {
                     LastChildFill = true,
@@ -151,7 +151,7 @@ internal static class DeskSpaceBentoDashboardV380
                         }.Also(b => DockPanel.SetDock(b, Dock.Right)),
                         new TextBlock
                         {
-                            Text = "⌕   Search files, apps, notes, calculate 5000+18% gst, or run commands… (Alt+Space / Ctrl+Shift+P)",
+                            Text = "⌕   Search files, apps, notes, calculate 5000+18% gst, or run commands… (Alt+Space)",
                             FontSize = 13.5,
                             Foreground = DeskSpaceDesignV283.Solid(palette.Text),
                             VerticalAlignment = VerticalAlignment.Center,
