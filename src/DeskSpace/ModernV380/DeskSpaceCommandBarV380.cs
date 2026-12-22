@@ -1252,7 +1252,11 @@ internal static class DeskSpaceCommandBarV380
             new("v380.clipboard", "Rich Clipboard History", "Browse text, images, colors, files & smart transforms", "Tools", "Ctrl+Shift+V",
                 owner => DeskSpaceRichClipboardV380.Show(owner)),
             new("v380.snip", "Screen Snip & Table OCR", "Capture screen region to clipboard, OCR text, Excel TSV, or pin", "Screen", "Ctrl+Alt+E",
-                owner => DeskSpaceScreenToolsV380.StartRegionSnip(owner, workspaceProvider, null)),
+                owner =>
+                {
+                    var w = (workspaceProvider ?? DeskSpaceModernHubV380.GetLiveWorkspace)();
+                    DeskSpaceScreenToolsV380.StartRegionSnip(owner, () => w, () => DeskSpaceModernHubV380.PersistWorkspaceAndRefresh(w));
+                }),
             new("v380.eyedropper", "Color Eyedropper", "Pick #RRGGBB, rgb(), and hsl() from anywhere on screen", "Screen", "",
                 owner => DeskSpaceScreenToolsV380.StartEyedropper(owner)),
             new("v380.focus", "Focus Studio (Pomodoro)", "25/5, 50/10, 90/15 sessions with live donut ring & streak", "Focus", "",
@@ -1301,6 +1305,46 @@ internal static class DeskSpaceCommandBarV380
                 if (!list.Any(c => string.Equals(c.Id, extra.Id, StringComparison.OrdinalIgnoreCase)))
                     list.Add(extra);
             }
+        }
+
+        try
+        {
+            var autoStore = DeskSpaceAutomationProV380.LoadStore();
+            foreach (var r in autoStore.Rules)
+            {
+                var capturedRule = r;
+                list.Add(new PaletteCommandV380(
+                    "v380.routine." + capturedRule.Id.ToString("N"),
+                    "Routine: " + capturedRule.Name,
+                    $"{capturedRule.TriggerType} · {capturedRule.Actions?.Count ?? 0} step(s)",
+                    "Automation",
+                    "",
+                    owner => { _ = DeskSpaceAutomationProV380.ExecuteAsync(capturedRule, forceEvenIfDisabled: true); }));
+            }
+            for (int i = 0; i < autoStore.Pins.Count; i++)
+            {
+                var capturedPin = autoStore.Pins[i];
+                list.Add(new PaletteCommandV380(
+                    $"v380.pin.{i}",
+                    $"Pin [{capturedPin.AppCategory}]: {capturedPin.Label}",
+                    $"{capturedPin.ActionKind}: {capturedPin.Target}",
+                    "Automation",
+                    "",
+                    owner =>
+                    {
+                        var pinRule = new RoutineRuleV380(
+                            Guid.NewGuid(),
+                            $"Pin: {capturedPin.Label}",
+                            true,
+                            "Manual",
+                            capturedPin.AppCategory,
+                            new List<RoutineActionV380> { new(capturedPin.ActionKind, capturedPin.Target, capturedPin.Label) });
+                        _ = DeskSpaceAutomationProV380.ExecuteAsync(pinRule, forceEvenIfDisabled: true);
+                    }));
+            }
+        }
+        catch
+        {
         }
 
         return list;

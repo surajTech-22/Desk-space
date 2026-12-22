@@ -319,6 +319,7 @@ internal static class DeskSpaceDeskTouchEcosystemV380
             ToolTip = "Paste an SMS or notification text, or click Scan Clipboard"
         };
         DeskSpaceDesignV283.Input(smsInputBox, palette);
+        DeskSpaceFluentBackdropV380.AttachPlaceholder(smsInputBox, "Paste SMS or notification text containing an OTP…");
         AutomationProperties.SetName(smsInputBox, "Paste SMS or notification text for OTP detection");
         otpInner.Children.Add(smsInputBox);
 
@@ -330,7 +331,9 @@ internal static class DeskSpaceDeskTouchEcosystemV380
             FontSize = 20,
             FontWeight = FontWeights.Bold,
             Foreground = DeskSpaceDesignV283.Solid(palette.Muted),
-            VerticalAlignment = VerticalAlignment.Center
+            VerticalAlignment = VerticalAlignment.Center,
+            TextWrapping = TextWrapping.Wrap,
+            TextTrimming = TextTrimming.CharacterEllipsis
         };
         string? detectedOtp = null;
 
@@ -374,6 +377,7 @@ internal static class DeskSpaceDeskTouchEcosystemV380
 
         smsInputBox.TextChanged += (_, _) => RunOtpScan();
 
+        var otpBtns = new WrapPanel();
         var scanClipBtn = DeskSpaceFluentBackdropV380.CreatePillButton("Scan Clipboard", () =>
         {
             try
@@ -391,7 +395,17 @@ internal static class DeskSpaceDeskTouchEcosystemV380
                 bridgeStatusText.Text = "Clipboard is busy; retry in a moment.";
             }
         }, primary: false, "Read current clipboard text and extract OTP");
-        otpInner.Children.Add(scanClipBtn);
+        scanClipBtn.Margin = new Thickness(0, 0, 8, 4);
+        var clearSmsBtn = DeskSpaceFluentBackdropV380.CreatePillButton("Clear", () =>
+        {
+            smsInputBox.Clear();
+            RunOtpScan();
+            smsInputBox.Focus();
+        }, primary: false, "Clear SMS text input");
+        clearSmsBtn.Margin = new Thickness(0, 0, 0, 4);
+        otpBtns.Children.Add(scanClipBtn);
+        otpBtns.Children.Add(clearSmsBtn);
+        otpInner.Children.Add(otpBtns);
 
         var otpCard = DeskSpaceFluentBackdropV380.CreateCard(otpInner, palette);
         Grid.SetColumn(otpCard, 0);
@@ -423,13 +437,23 @@ internal static class DeskSpaceDeskTouchEcosystemV380
             Child = dropWellText
         };
 
-        void SendFileToTarget(string path, int? explicitTargetId = null)
+        bool SendFileToTarget(string path, int? explicitTargetId = null)
         {
-            if (string.IsNullOrWhiteSpace(path) || !File.Exists(path)) return;
+            if (string.IsNullOrWhiteSpace(path) || !File.Exists(path)) return false;
             var snap = DeskSpaceDeskTouchBridgeV378.Current;
-            int targetId = explicitTargetId ?? ResolveRemoteTargetId(snap, preferAndroid: false);
-            DeskSpaceDeskTouchBridgeV378.DropFilePathAsync(targetId, path);
-            bridgeStatusText.Text = $"Dispatched '{Path.GetFileName(path)}' to DeskTouch target #{targetId}.";
+            var target = explicitTargetId.HasValue
+                ? snap.Devices.FirstOrDefault(d => d.Id == explicitTargetId.Value)
+                : snap.Devices.FirstOrDefault(d => d.Id == ResolveRemoteTargetId(snap, preferAndroid: false) && !d.IsLocal);
+            if (target == null || (!snap.IsLive && snap.Devices.Count == 0))
+            {
+                bridgeStatusText.Text = snap.IsLive
+                    ? "No remote DeskTouch device connected to receive files."
+                    : "DeskTouch Vision is offline — launch or pair a device first.";
+                return false;
+            }
+            DeskSpaceDeskTouchBridgeV378.DropFilePathAsync(target.Id, path);
+            bridgeStatusText.Text = $"Dispatched '{Path.GetFileName(path)}' to {target.Name}.";
+            return true;
         }
 
         dropWell.DragOver += (_, e) =>
@@ -480,6 +504,7 @@ internal static class DeskSpaceDeskTouchEcosystemV380
             ToolTip = "Type a link or quick note to hand off to your active device"
         };
         DeskSpaceDesignV283.Input(handoffBox, palette);
+        DeskSpaceFluentBackdropV380.AttachPlaceholder(handoffBox, "Type a link or quick note to hand off…");
         sendInner.Children.Add(handoffBox);
 
         var handoffBtns = new WrapPanel { Margin = new Thickness(0, 0, 0, 12) };
@@ -510,12 +535,19 @@ internal static class DeskSpaceDeskTouchEcosystemV380
             Directory.CreateDirectory(dir);
             string file = Path.Combine(dir, $"DeskSpace-Handoff-{DateTime.Now:yyyyMMdd-HHmmss}.txt");
             File.WriteAllText(file, val, new UTF8Encoding(false));
-            SendFileToTarget(file);
-            handoffBox.Clear();
+            if (SendFileToTarget(file))
+                handoffBox.Clear();
         }, primary: false);
         fileHandoffBtn.Margin = new Thickness(0, 0, 8, 4);
+        var clearHandoffBtn = DeskSpaceFluentBackdropV380.CreatePillButton("Clear", () =>
+        {
+            handoffBox.Clear();
+            handoffBox.Focus();
+        }, primary: false, "Clear handoff input");
+        clearHandoffBtn.Margin = new Thickness(0, 0, 0, 4);
         handoffBtns.Children.Add(copyHandoffBtn);
         handoffBtns.Children.Add(fileHandoffBtn);
+        handoffBtns.Children.Add(clearHandoffBtn);
         sendInner.Children.Add(handoffBtns);
 
         // Scan Image / Photo -> Table -> DataTab
@@ -533,18 +565,19 @@ internal static class DeskSpaceDeskTouchEcosystemV380
 
         var ocrPreviewBox = new TextBox
         {
-            IsReadOnly = true,
+            IsReadOnly = false,
             AcceptsReturn = true,
+            AcceptsTab = true,
             MinHeight = 68,
             MaxHeight = 110,
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
             HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
             FontFamily = new FontFamily("Consolas, Cascadia Mono, Segoe UI"),
             FontSize = 11.5,
-            Margin = new Thickness(0, 0, 0, 8),
-            Text = "Pick an image or phone scan to extract an editable table preview."
+            Margin = new Thickness(0, 0, 0, 8)
         };
         DeskSpaceDesignV283.Input(ocrPreviewBox, palette);
+        DeskSpaceFluentBackdropV380.AttachPlaceholder(ocrPreviewBox, "Scan an image or paste tab-separated rows to edit before saving…");
 
         Button? saveDataTabBtn = null;
         var ocrBtns = new WrapPanel { Margin = new Thickness(0, 0, 0, 6) };
@@ -558,29 +591,45 @@ internal static class DeskSpaceDeskTouchEcosystemV380
             };
             if (dlg.ShowDialog(win) != true) return;
             scannedImagePath = dlg.FileName;
-            ocrPreviewBox.Text = "Running OCR table recognition…";
+            bridgeStatusText.Text = "Running OCR table recognition…";
             if (saveDataTabBtn != null) saveDataTabBtn.IsEnabled = false;
             try
             {
                 var rows = await DeskSpaceScreenToolsV380.RecognizeTableFromFileAsync(scannedImagePath);
                 scannedTable = rows;
                 int maxCols = rows.Count == 0 ? 0 : rows.Max(r => r.Count);
-                ocrPreviewBox.Text = rows.Count == 0
+                ocrPreviewBox.Text = rows.Count == 0 ? string.Empty : DeskSpaceScreenToolsV380.GridToTsv(rows);
+                bridgeStatusText.Text = rows.Count == 0
                     ? "No tabular rows recognized in this image."
-                    : $"Recognized {rows.Count} row(s) × {maxCols} col(s):\n" + DeskSpaceScreenToolsV380.GridToTsv(rows);
+                    : $"Recognized {rows.Count} row(s) × {maxCols} col(s) — edit below before saving.";
                 if (saveDataTabBtn != null) saveDataTabBtn.IsEnabled = rows.Count > 0;
             }
             catch (Exception ex)
             {
                 scannedTable = null;
-                ocrPreviewBox.Text = "OCR failed: " + ex.Message;
+                ocrPreviewBox.Text = string.Empty;
+                bridgeStatusText.Text = "OCR failed: " + ex.Message;
             }
         }, primary: false);
         scanImageBtn.Margin = new Thickness(0, 0, 8, 4);
 
+        ocrPreviewBox.TextChanged += (_, _) =>
+        {
+            if (saveDataTabBtn != null)
+                saveDataTabBtn.IsEnabled = !string.IsNullOrWhiteSpace(ocrPreviewBox.Text);
+        };
+
         saveDataTabBtn = DeskSpaceFluentBackdropV380.CreatePillButton("Save → DataTab", () =>
         {
-            if (scannedTable == null || scannedTable.Count == 0) return;
+            var parsedRows = ocrPreviewBox.Text
+                .Replace("\r\n", "\n")
+                .Split('\n')
+                .Where(l => !string.IsNullOrWhiteSpace(l))
+                .Select(l => l.Split('\t').ToList())
+                .ToList();
+            if (parsedRows.Count == 0 && scannedTable != null && scannedTable.Count > 0)
+                parsedRows = scannedTable.Select(r => new List<string>(r)).ToList();
+            if (parsedRows.Count == 0) return;
             try
             {
                 var store = new WorkspaceStore();
@@ -594,7 +643,7 @@ internal static class DeskSpaceDeskTouchEcosystemV380
                 var tab = new DataTab
                 {
                     Name = $"{baseName} (Scan {DateTime.Now:HH:mm})",
-                    Cells = scannedTable.Select(r => new List<string>(r)).ToList(),
+                    Cells = parsedRows,
                     SourceImage = storedImg,
                     OcrNeedsReview = true
                 };
@@ -603,7 +652,7 @@ internal static class DeskSpaceDeskTouchEcosystemV380
                 if (saveWorkspace != null)
                     saveWorkspace();
                 else
-                    store.Save(ws);
+                    DeskSpaceModernHubV380.PersistWorkspaceAndRefresh(ws);
 
                 var mainWin = owner as MainWindow ?? Application.Current?.Windows.OfType<MainWindow>().FirstOrDefault();
                 if (mainWin != null)
@@ -612,7 +661,7 @@ internal static class DeskSpaceDeskTouchEcosystemV380
                     mainWin.DataTabList.SelectedItem = tab;
                     mainWin.MainTabs.SelectedItem = mainWin.DataTabPage;
                 }
-                bridgeStatusText.Text = $"Saved '{tab.Name}' to Custom DataTabs (marked OcrNeedsReview).";
+                bridgeStatusText.Text = $"Saved '{tab.Name}' to Custom DataTabs ({parsedRows.Count} row(s), marked OcrNeedsReview).";
             }
             catch (Exception ex)
             {
@@ -642,7 +691,15 @@ internal static class DeskSpaceDeskTouchEcosystemV380
             string captured = prof;
             var pb = DeskSpaceFluentBackdropV380.CreatePillButton(
                 captured,
-                () => DeskSpaceDeskTouchBridgeV378.SwitchProfileAsync(captured),
+                () =>
+                {
+                    if (!DeskSpaceDeskTouchBridgeV378.Current.IsLive)
+                    {
+                        bridgeStatusText.Text = "DeskTouch Vision is offline — launch or connect before switching profiles.";
+                        return;
+                    }
+                    DeskSpaceDeskTouchBridgeV378.SwitchProfileAsync(captured);
+                },
                 primary: false,
                 $"Switch DeskTouch profile to {captured}");
             pb.Margin = new Thickness(0, 0, 6, 6);
@@ -652,7 +709,15 @@ internal static class DeskSpaceDeskTouchEcosystemV380
 
         var clipToggleBtn = DeskSpaceFluentBackdropV380.CreatePillButton(
             "Clipboard Sync: On",
-            DeskSpaceDeskTouchBridgeV378.ToggleClipboardAsync,
+            () =>
+            {
+                if (!DeskSpaceDeskTouchBridgeV378.Current.IsLive)
+                {
+                    bridgeStatusText.Text = "DeskTouch Vision is offline — clipboard sync toggle requires an active session.";
+                    return;
+                }
+                DeskSpaceDeskTouchBridgeV378.ToggleClipboardAsync();
+            },
             primary: false,
             "Toggle shared clipboard sync across linked devices");
         clipToggleBtn.Margin = new Thickness(8, 0, 8, 6);
@@ -660,14 +725,27 @@ internal static class DeskSpaceDeskTouchEcosystemV380
 
         var mediaBtn = DeskSpaceFluentBackdropV380.CreatePillButton("⏯ Media Play/Pause", () =>
         {
-            int targetId = ResolveRemoteTargetId(DeskSpaceDeskTouchBridgeV378.Current, preferAndroid: false);
-            DeskSpaceDeskTouchBridgeV378.SendMediaAsync(targetId, "play-pause");
+            var snap = DeskSpaceDeskTouchBridgeV378.Current;
+            var target = snap.Devices.FirstOrDefault(d => d.Id == ResolveRemoteTargetId(snap, preferAndroid: false) && !d.IsLocal);
+            if (target == null || !snap.IsLive)
+            {
+                bridgeStatusText.Text = snap.IsLive
+                    ? "No remote DeskTouch device connected for media control."
+                    : "DeskTouch Vision is offline — launch or pair a device first.";
+                return;
+            }
+            DeskSpaceDeskTouchBridgeV378.SendMediaAsync(target.Id, "play-pause");
         }, primary: false, "Send Play/Pause media command to active device");
         mediaBtn.Margin = new Thickness(0, 0, 8, 6);
         controlsWrap.Children.Add(mediaBtn);
 
         var wakeBtn = DeskSpaceFluentBackdropV380.CreatePillButton("☀ Wake Linked PCs", () =>
         {
+            if (!DeskSpaceDeskTouchBridgeV378.Current.IsLive)
+            {
+                bridgeStatusText.Text = "DeskTouch Vision is offline — cannot send Wake command.";
+                return;
+            }
             DeskSpaceDeskTouchBridgeV378.SendPowerAsync(0, "wake");
         }, primary: false, "Send Wake signal to linked PCs");
         wakeBtn.Margin = new Thickness(0, 0, 8, 6);
@@ -675,6 +753,11 @@ internal static class DeskSpaceDeskTouchEcosystemV380
 
         var lockPcsBtn = DeskSpaceFluentBackdropV380.CreatePillButton("🔒 Lock All PCs", () =>
         {
+            if (!DeskSpaceDeskTouchBridgeV378.Current.IsLive)
+            {
+                bridgeStatusText.Text = "DeskTouch Vision is offline — cannot send Lock command.";
+                return;
+            }
             if (MessageBox.Show(win, "Lock all linked computers now?", "DeskTouch Ecosystem", MessageBoxButton.YesNo, MessageBoxImage.Question) == MessageBoxResult.Yes)
                 DeskSpaceDeskTouchBridgeV378.SendPowerAsync(0, "lock-all");
         }, primary: false, "Lock all linked computers");
@@ -821,7 +904,24 @@ internal static class DeskSpaceDeskTouchEcosystemV380
             catch { }
         }
 
+        void OnThemeChanged()
+        {
+            if (!win.Dispatcher.HasShutdownStarted)
+            {
+                win.Dispatcher.BeginInvoke(new Action(() =>
+                {
+                    var curP = DeskSpaceDesignV283.Current;
+                    DeskSpaceFluentBackdropV380.ApplyControlResourceStyles(win, curP);
+                    DeskSpaceDesignV283.Input(smsInputBox, curP);
+                    DeskSpaceDesignV283.Input(handoffBox, curP);
+                    DeskSpaceDesignV283.Input(ocrPreviewBox, curP);
+                    RefreshFromBridge();
+                }));
+            }
+        }
+
         DeskSpaceDeskTouchBridgeV378.Changed += OnBridgeChanged;
+        DeskSpaceFluentBackdropV380.ThemeChanged += OnThemeChanged;
         var pollTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
         pollTimer.Tick += (_, _) =>
         {
@@ -834,6 +934,7 @@ internal static class DeskSpaceDeskTouchEcosystemV380
         {
             pollTimer.Stop();
             DeskSpaceDeskTouchBridgeV378.Changed -= OnBridgeChanged;
+            DeskSpaceFluentBackdropV380.ThemeChanged -= OnThemeChanged;
             if (ReferenceEquals(_openHubWindow, win))
                 _openHubWindow = null;
         };

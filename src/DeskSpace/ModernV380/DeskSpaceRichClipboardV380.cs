@@ -9,6 +9,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Threading;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -964,6 +965,18 @@ internal static class DeskSpaceRichClipboardV380
             ToolTip = "Filter clipboard items by text, hex color, or filename"
         };
         DeskSpaceDesignV283.Input(searchBox, p);
+        DeskSpaceFluentBackdropV380.AttachPlaceholder(searchBox, "Filter clipboard text, #hex color, or file path…");
+        var clearSearchBtn = DeskSpaceFluentBackdropV380.CreatePillButton("×", () =>
+        {
+            searchBox.Clear();
+            searchBox.Focus();
+        }, primary: false, "Clear search filter");
+        clearSearchBtn.MinWidth = 30;
+        clearSearchBtn.MinHeight = 28;
+        clearSearchBtn.Padding = new Thickness(8, 2, 8, 2);
+        clearSearchBtn.Margin = new Thickness(6, 0, 0, 0);
+        DockPanel.SetDock(clearSearchBtn, Dock.Right);
+        searchRow.Children.Add(clearSearchBtn);
         searchRow.Children.Add(searchBox);
         topPanel.Children.Add(searchRow);
 
@@ -991,7 +1004,14 @@ internal static class DeskSpaceRichClipboardV380
 
         // Selected item inline action bar
         var actionBarContent = new StackPanel();
-        var actionBar = DeskSpaceFluentBackdropV380.CreateCard(actionBarContent, p);
+        var actionBarScroll = new ScrollViewer
+        {
+            MaxHeight = 148,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            Content = actionBarContent
+        };
+        var actionBar = DeskSpaceFluentBackdropV380.CreateCard(actionBarScroll, p);
         actionBar.Margin = new Thickness(0, 10, 0, 0);
         actionBar.Padding = new Thickness(12);
 
@@ -1004,6 +1024,7 @@ internal static class DeskSpaceRichClipboardV380
 
         void RefreshActionBar()
         {
+            var curP = DeskSpaceDesignV283.Current;
             actionBarContent.Children.Clear();
             var item = GetSelectedItem();
             if (item == null)
@@ -1011,7 +1032,7 @@ internal static class DeskSpaceRichClipboardV380
                 actionBarContent.Children.Add(new TextBlock
                 {
                     Text = "Select a clipboard item above to copy plain text, pin, run OCR, transform, or send to a paired DeskTouch device.",
-                    Foreground = DeskSpaceDesignV283.Solid(p.Muted),
+                    Foreground = DeskSpaceDesignV283.Solid(curP.Muted),
                     FontSize = 12,
                     TextWrapping = TextWrapping.Wrap
                 });
@@ -1128,7 +1149,51 @@ internal static class DeskSpaceRichClipboardV380
 
             actionBarContent.Children.Add(mainActions);
 
-            if (item.Kind is ClipKind.Text or ClipKind.Color)
+            if (item.Kind == ClipKind.Color)
+            {
+                Color c = Colors.Transparent;
+                try
+                {
+                    if (ColorConverter.ConvertFromString(item.ColorHex) is Color parsed)
+                        c = parsed;
+                }
+                catch { }
+
+                var colorRow = new WrapPanel();
+                colorRow.Children.Add(new TextBlock
+                {
+                    Text = "Color Format →",
+                    FontSize = 11.5,
+                    FontWeight = FontWeights.SemiBold,
+                    Foreground = DeskSpaceDesignV283.Solid(DeskSpaceDesignV283.AccentText(DeskSpaceDesignV283.Current)),
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Margin = new Thickness(0, 0, 8, 4)
+                });
+
+                string rgbStr = $"rgb({c.R}, {c.G}, {c.B})";
+                string hslStr = FormatHsl(c);
+                foreach (var (lbl, val) in new[]
+                {
+                    ($"Copy {item.ColorHex}", item.ColorHex),
+                    ($"Copy {rgbStr}", rgbStr),
+                    ($"Copy {hslStr}", hslStr)
+                })
+                {
+                    string capturedVal = val;
+                    var cb = DeskSpaceFluentBackdropV380.CreatePillButton(lbl, () =>
+                    {
+                        PasteAsPlainText(capturedVal);
+                        statusBanner.Text = $"Copied {capturedVal} to clipboard.";
+                    });
+                    cb.FontSize = 11;
+                    cb.Padding = new Thickness(9, 4, 9, 4);
+                    cb.MinHeight = 25;
+                    cb.Margin = new Thickness(0, 0, 6, 4);
+                    colorRow.Children.Add(cb);
+                }
+                actionBarContent.Children.Add(colorRow);
+            }
+            else if (item.Kind == ClipKind.Text)
             {
                 var transformPanel = new WrapPanel();
                 transformPanel.Children.Add(new TextBlock
@@ -1136,7 +1201,7 @@ internal static class DeskSpaceRichClipboardV380
                     Text = "Transform →",
                     FontSize = 11.5,
                     FontWeight = FontWeights.SemiBold,
-                    Foreground = DeskSpaceDesignV283.Solid(p.Accent),
+                    Foreground = DeskSpaceDesignV283.Solid(DeskSpaceDesignV283.AccentText(DeskSpaceDesignV283.Current)),
                     VerticalAlignment = VerticalAlignment.Center,
                     Margin = new Thickness(0, 0, 8, 4)
                 });
@@ -1204,13 +1269,14 @@ internal static class DeskSpaceRichClipboardV380
                     x.FilePaths.Any(f => f.Contains(q, StringComparison.OrdinalIgnoreCase)));
             }
 
+            var curP = DeskSpaceDesignV283.Current;
             var listSnapshot = filtered.ToList();
             itemsList.Items.Clear();
 
             ListBoxItem? toSelect = null;
             foreach (var item in listSnapshot)
             {
-                var card = BuildRichListItem(item, p);
+                var card = BuildRichListItem(item, curP);
                 var lbi = new ListBoxItem
                 {
                     Tag = item.Id,
@@ -1236,11 +1302,13 @@ internal static class DeskSpaceRichClipboardV380
 
         void UpdateCategoryStyles()
         {
+            var curP = DeskSpaceDesignV283.Current;
             foreach (var pair in categoryButtons)
             {
                 bool active = pair.Key == activeCategory;
-                pair.Value.Background = DeskSpaceDesignV283.Solid(active ? p.AccentSoft : p.Raised);
-                pair.Value.BorderBrush = DeskSpaceDesignV283.Solid(active ? p.Accent : p.Border);
+                pair.Value.Background = DeskSpaceDesignV283.Solid(active ? curP.AccentSoft : curP.Raised);
+                pair.Value.BorderBrush = DeskSpaceDesignV283.Solid(active ? curP.Accent : curP.Border);
+                pair.Value.Foreground = DeskSpaceDesignV283.Solid(curP.Text);
                 pair.Value.FontWeight = active ? FontWeights.SemiBold : FontWeights.Medium;
             }
         }
@@ -1317,10 +1385,31 @@ internal static class DeskSpaceRichClipboardV380
                 win.Dispatcher.BeginInvoke(new Action(RefreshList));
         }
 
+        void OnThemeChanged()
+        {
+            if (!win.Dispatcher.HasShutdownStarted)
+            {
+                win.Dispatcher.BeginInvoke(new Action(() =>
+                {
+                    var curP = DeskSpaceDesignV283.Current;
+                    DeskSpaceFluentBackdropV380.ApplyControlResourceStyles(win, curP);
+                    DeskSpaceDesignV283.Input(searchBox, curP);
+                    DeskSpaceDesignV283.Selection(itemsList, curP);
+                    statusBanner.Foreground = DeskSpaceDesignV283.Solid(curP.Muted);
+                    actionBar.Background = DeskSpaceDesignV283.Solid(curP.Surface);
+                    actionBar.BorderBrush = DeskSpaceDesignV283.Solid(curP.Border);
+                    UpdateCategoryStyles();
+                    RefreshList();
+                }));
+            }
+        }
+
         ItemsChanged += OnItemsChanged;
+        DeskSpaceFluentBackdropV380.ThemeChanged += OnThemeChanged;
         win.Closed += (_, _) =>
         {
             ItemsChanged -= OnItemsChanged;
+            DeskSpaceFluentBackdropV380.ThemeChanged -= OnThemeChanged;
             if (ReferenceEquals(_openWindow, win))
                 _openWindow = null;
         };
@@ -1359,7 +1448,9 @@ internal static class DeskSpaceRichClipboardV380
             FontSize = 11,
             Foreground = DeskSpaceDesignV283.Solid(p.Muted),
             VerticalAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(4, 0, 0, 0)
+            Margin = new Thickness(4, 0, 0, 0),
+            MaxWidth = 220,
+            TextTrimming = TextTrimming.CharacterEllipsis
         });
         DockPanel.SetDock(badgeRow, Dock.Left);
         metaRow.Children.Add(badgeRow);
@@ -1454,6 +1545,7 @@ internal static class DeskSpaceRichClipboardV380
                 FontSize = 12.5,
                 Foreground = DeskSpaceDesignV283.Solid(p.Text),
                 TextWrapping = TextWrapping.Wrap,
+                TextTrimming = TextTrimming.CharacterEllipsis,
                 MaxHeight = 64
             });
         }
@@ -1466,6 +1558,7 @@ internal static class DeskSpaceRichClipboardV380
                 FontSize = 12.5,
                 Foreground = DeskSpaceDesignV283.Solid(p.Text),
                 TextWrapping = TextWrapping.Wrap,
+                TextTrimming = TextTrimming.CharacterEllipsis,
                 MaxHeight = 62
             });
         }
@@ -1511,25 +1604,56 @@ internal static class DeskSpaceRichClipboardV380
         }
     }
 
-    private static void SendItemToDevice(RichClipItem item, TextBlock statusBanner)
+    private static string FormatHsl(Color c)
+    {
+        double r = c.R / 255.0;
+        double g = c.G / 255.0;
+        double b = c.B / 255.0;
+        double max = Math.Max(r, Math.Max(g, b));
+        double min = Math.Min(r, Math.Min(g, b));
+        double h = 0, s = 0, l = (max + min) / 2.0;
+        double d = max - min;
+        if (d > 0.0001)
+        {
+            s = l > 0.5 ? d / (2.0 - max - min) : d / (max + min);
+            if (max == r) h = (g - b) / d + (g < b ? 6 : 0);
+            else if (max == g) h = (b - r) / d + 2;
+            else h = (r - g) / d + 4;
+            h /= 6.0;
+        }
+        return $"hsl({Math.Round(h * 360)}, {Math.Round(s * 100)}%, {Math.Round(l * 100)}%)";
+    }
+
+    private static async void SendItemToDevice(RichClipItem item, TextBlock statusBanner)
     {
         try
         {
             DeskSpaceDeskTouchBridgeV378.PollIfDueAsync(force: true);
-            var snap = DeskSpaceDeskTouchBridgeV378.Current;
+            var snap = await Task.Run(() => DeskSpaceDeskTouchBridgeV378.FetchLiveSnapshot());
             var target = snap.Devices.FirstOrDefault(d => d.Id == snap.ActiveTargetId && !d.IsLocal && d.SupportsInput)
                          ?? snap.Devices.FirstOrDefault(d => !d.IsLocal && d.SupportsInput);
 
             if (target == null)
             {
-                statusBanner.Text = "No connected DeskTouch device found. Open DeskTouch Vision to pair a device.";
+                statusBanner.Text = snap.IsLive
+                    ? "No remote DeskTouch device is connected right now."
+                    : "DeskTouch Vision is offline. Open DeskTouch Vision to pair a device.";
                 return;
             }
 
             if (item.Kind == ClipKind.Files && item.FilePaths.Count > 0)
             {
-                DeskSpaceDeskTouchBridgeV378.DropFilePathAsync(target.Id, item.FilePaths[0]);
-                statusBanner.Text = $"Sending file to {target.Name}...";
+                var existing = item.FilePaths.Where(File.Exists).ToList();
+                if (existing.Count == 0)
+                {
+                    statusBanner.Text = "No valid files found on disk to send.";
+                    return;
+                }
+                foreach (string fp in existing)
+                    DeskSpaceDeskTouchBridgeV378.DropFilePathAsync(target.Id, fp);
+                statusBanner.Text = existing.Count == 1
+                    ? $"Sending '{Path.GetFileName(existing[0])}' to {target.Name}..."
+                    : $"Sending {existing.Count} file(s) to {target.Name}...";
                 return;
             }
 

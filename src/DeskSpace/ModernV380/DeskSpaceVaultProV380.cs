@@ -1,6 +1,7 @@
 using System;
 using System.Buffers.Binary;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Linq;
@@ -308,8 +309,15 @@ internal static class DeskSpaceVaultProV380
             Foreground = DeskSpaceDesignV283.Solid(palette.Muted),
             Margin = new Thickness(0, 0, 0, 12)
         };
-        var masterPwdBox = new PasswordBox { MinHeight = 36, Margin = new Thickness(0, 0, 0, 10) };
+        var masterPwdBox = new PasswordBox { MinHeight = 36 };
+        DeskSpaceDesignV283.PasswordInput(masterPwdBox, palette);
         AutomationProperties.SetName(masterPwdBox, "Vault master password");
+
+        var confirmMasterPwdBox = new PasswordBox { MinHeight = 36 };
+        DeskSpaceDesignV283.PasswordInput(confirmMasterPwdBox, palette);
+        AutomationProperties.SetName(confirmMasterPwdBox, "Confirm vault master password");
+        var confirmMasterField = DeskSpaceFluentBackdropV380.CreateLabeledField("Confirm Master Password", confirmMasterPwdBox, palette, 10);
+        confirmMasterField.Visibility = vault.IsInitialized ? Visibility.Collapsed : Visibility.Visible;
 
         var lockErrorText = new TextBlock
         {
@@ -326,13 +334,20 @@ internal static class DeskSpaceVaultProV380
 
         lockedPanel.Children.Add(lockHeadline);
         lockedPanel.Children.Add(lockHint);
-        lockedPanel.Children.Add(masterPwdBox);
+        lockedPanel.Children.Add(DeskSpaceFluentBackdropV380.CreateLabeledField("Master Password", masterPwdBox, palette, 8));
+        lockedPanel.Children.Add(confirmMasterField);
         lockedPanel.Children.Add(lockErrorText);
         lockedPanel.Children.Add(lockButtons);
         var lockedCard = DeskSpaceFluentBackdropV380.CreateCard(lockedPanel, palette);
         lockedCard.HorizontalAlignment = HorizontalAlignment.Center;
         lockedCard.VerticalAlignment = VerticalAlignment.Center;
         lockedCard.MinWidth = 460;
+        var lockedScroll = new ScrollViewer
+        {
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            Content = lockedCard
+        };
 
         var unlockedGrid = new Grid { Visibility = Visibility.Collapsed };
         unlockedGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -349,12 +364,25 @@ internal static class DeskSpaceVaultProV380
         var searchBox = new TextBox
         {
             MinHeight = 34,
-            Margin = new Thickness(0, 0, 10, 0),
+            MinWidth = 180,
             ToolTip = "Search entries by label, username, or website"
         };
         DeskSpaceDesignV283.Input(searchBox, palette);
+        DeskSpaceFluentBackdropV380.AttachPlaceholder(searchBox, "Search entries by label, user, or URL…");
         AutomationProperties.SetName(searchBox, "Search vault entries");
-        vaultTopBar.Children.Add(searchBox);
+        var clearSearchBtn = DeskSpaceFluentBackdropV380.CreatePillButton("×", () =>
+        {
+            searchBox.Clear();
+            searchBox.Focus();
+        }, false, "Clear search filter");
+        clearSearchBtn.MinHeight = 34;
+        clearSearchBtn.Padding = new Thickness(11, 4, 11, 4);
+        clearSearchBtn.Margin = new Thickness(6, 0, 10, 0);
+        var searchRow = new DockPanel();
+        DockPanel.SetDock(clearSearchBtn, Dock.Right);
+        searchRow.Children.Add(clearSearchBtn);
+        searchRow.Children.Add(searchBox);
+        vaultTopBar.Children.Add(searchRow);
 
         var bodyGrid = new Grid();
         Grid.SetRow(bodyGrid, 1);
@@ -363,12 +391,28 @@ internal static class DeskSpaceVaultProV380
         bodyGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         unlockedGrid.Children.Add(bodyGrid);
 
+        var entryRowFactory = new FrameworkElementFactory(typeof(StackPanel));
+        entryRowFactory.SetValue(FrameworkElement.MarginProperty, new Thickness(2, 3, 2, 3));
+        var rowLabelFactory = new FrameworkElementFactory(typeof(TextBlock));
+        rowLabelFactory.SetBinding(TextBlock.TextProperty, new System.Windows.Data.Binding(nameof(VaultEntryRow.DisplayTitle)));
+        rowLabelFactory.SetValue(TextBlock.FontWeightProperty, FontWeights.SemiBold);
+        rowLabelFactory.SetValue(TextBlock.TextTrimmingProperty, TextTrimming.CharacterEllipsis);
+        var rowSubFactory = new FrameworkElementFactory(typeof(TextBlock));
+        rowSubFactory.SetBinding(TextBlock.TextProperty, new System.Windows.Data.Binding(nameof(VaultEntryRow.Username)));
+        rowSubFactory.SetValue(TextBlock.FontSizeProperty, 11.5);
+        rowSubFactory.SetValue(TextBlock.ForegroundProperty, DeskSpaceDesignV283.Solid(palette.Muted));
+        rowSubFactory.SetValue(TextBlock.TextTrimmingProperty, TextTrimming.CharacterEllipsis);
+        entryRowFactory.AppendChild(rowLabelFactory);
+        entryRowFactory.AppendChild(rowSubFactory);
+
         var entriesList = new ListBox
         {
             BorderThickness = new Thickness(0),
             Background = Brushes.Transparent,
-            Foreground = DeskSpaceDesignV283.Solid(palette.Text)
+            Foreground = DeskSpaceDesignV283.Solid(palette.Text),
+            ItemTemplate = new DataTemplate(typeof(VaultEntryRow)) { VisualTree = entryRowFactory }
         };
+        ScrollViewer.SetHorizontalScrollBarVisibility(entriesList, ScrollBarVisibility.Disabled);
         AutomationProperties.SetName(entriesList, "Vault secret entries");
         var listCard = DeskSpaceFluentBackdropV380.CreateCard(entriesList, palette);
         listCard.Padding = new Thickness(8);
@@ -405,6 +449,7 @@ internal static class DeskSpaceVaultProV380
         pwdRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
         var entrySecretBox = new PasswordBox { MinHeight = 36, VerticalContentAlignment = VerticalAlignment.Center };
+        DeskSpaceDesignV283.PasswordInput(entrySecretBox, palette);
         var entrySecretPlainBox = new TextBox { Visibility = Visibility.Collapsed };
         DeskSpaceDesignV283.Input(entrySecretPlainBox, palette);
         Grid.SetColumn(entrySecretBox, 0);
@@ -456,7 +501,41 @@ internal static class DeskSpaceVaultProV380
 
         editorStack.Children.Add(new TextBlock { Text = "Website URL", FontSize = 11.5, Foreground = DeskSpaceDesignV283.Solid(palette.Muted) });
         var siteBox = MakeField("https://example.com");
-        editorStack.Children.Add(siteBox);
+        DeskSpaceFluentBackdropV380.AttachPlaceholder(siteBox, "https://example.com");
+        var entryFeedbackText = new TextBlock
+        {
+            FontSize = 12,
+            Foreground = DeskSpaceDesignV283.Solid(palette.Muted),
+            TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(0, 0, 0, 8)
+        };
+        var openSiteBtn = DeskSpaceFluentBackdropV380.CreatePillButton("Open URL", () =>
+        {
+            lastActivityUtc = DateTime.UtcNow;
+            string rawUrl = siteBox.Text.Trim();
+            if (!Uri.TryCreate(rawUrl, UriKind.Absolute, out var uri) ||
+                (!string.Equals(uri.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase) &&
+                 !string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)))
+            {
+                entryFeedbackText.Text = "Enter a valid http:// or https:// website URL to open.";
+                return;
+            }
+            try
+            {
+                Process.Start(new ProcessStartInfo(uri.AbsoluteUri) { UseShellExecute = true });
+                entryFeedbackText.Text = $"Opened {uri.Host} in default browser.";
+            }
+            catch (Exception ex)
+            {
+                entryFeedbackText.Text = "Could not open URL: " + ex.Message;
+            }
+        }, primary: false, "Open website URL in your default browser");
+        openSiteBtn.Margin = new Thickness(6, 2, 0, 8);
+        var siteRow = new DockPanel();
+        DockPanel.SetDock(openSiteBtn, Dock.Right);
+        siteRow.Children.Add(openSiteBtn);
+        siteRow.Children.Add(siteBox);
+        editorStack.Children.Add(siteRow);
 
         editorStack.Children.Add(new TextBlock { Text = "2FA / TOTP Secret (optional Base32 or otpauth:// URI)", FontSize = 11.5, Foreground = DeskSpaceDesignV283.Solid(palette.Muted) });
         var totpSecretBox = MakeField("e.g. JBSWY3DPEHPK3PXP or otpauth://totp/...");
@@ -515,19 +594,12 @@ internal static class DeskSpaceVaultProV380
         totpCard.Visibility = Visibility.Collapsed;
         editorStack.Children.Add(totpCard);
 
-        var entryFeedbackText = new TextBlock
-        {
-            FontSize = 12,
-            Foreground = DeskSpaceDesignV283.Solid(palette.Muted),
-            TextWrapping = TextWrapping.Wrap,
-            Margin = new Thickness(0, 0, 0, 8)
-        };
         editorStack.Children.Add(entryFeedbackText);
 
         var entryActions = new WrapPanel();
         editorStack.Children.Add(entryActions);
 
-        vaultTabView.Children.Add(lockedCard);
+        vaultTabView.Children.Add(lockedScroll);
         vaultTabView.Children.Add(unlockedGrid);
 
         void UpdateTotpLiveView()
@@ -645,6 +717,8 @@ internal static class DeskSpaceVaultProV380
                 sessionMasterDpapi = null;
             }
             masterPwdBox.Clear();
+            confirmMasterPwdBox.Clear();
+            confirmMasterField.Visibility = vault.IsInitialized ? Visibility.Collapsed : Visibility.Visible;
             ClearEditorFields();
             entriesList.ItemsSource = Array.Empty<VaultEntryRow>();
             if (showSecretPlain && toggleRevealBtn != null)
@@ -655,7 +729,7 @@ internal static class DeskSpaceVaultProV380
                 toggleRevealBtn.Content = "Show";
             }
             unlockedGrid.Visibility = Visibility.Collapsed;
-            lockedCard.Visibility = Visibility.Visible;
+            lockedScroll.Visibility = Visibility.Visible;
             if (lockNowBtn != null) lockNowBtn.Visibility = Visibility.Collapsed;
             statusBadgeText.Text = reasonText;
             lockHeadline.Text = vault.IsInitialized ? "Unlock Vault Pro" : "Create Your Encrypted Vault";
@@ -670,8 +744,11 @@ internal static class DeskSpaceVaultProV380
             if (helloToggleBtn == null) return;
             helloToggleBtn.Content = WindowsHelloUnlockV380.IsEnrolled
                 ? "Disable Windows Hello"
-                : "Enable Windows Hello Quick Unlock";
+                : (!helloAvailable ? "Windows Hello (Unavailable)" : "Enable Windows Hello Quick Unlock");
             helloToggleBtn.IsEnabled = helloAvailable || WindowsHelloUnlockV380.IsEnrolled;
+            helloToggleBtn.ToolTip = !helloAvailable && !WindowsHelloUnlockV380.IsEnrolled
+                ? "Windows Hello PIN/biometrics is not configured on this Windows account."
+                : "Store DPAPI-protected quick unlock token gated by Windows Hello";
         }
 
         bool PerformUnlock(string masterPassword)
@@ -688,7 +765,9 @@ internal static class DeskSpaceVaultProV380
 
                 lastActivityUtc = DateTime.UtcNow;
                 lockErrorText.Visibility = Visibility.Collapsed;
-                lockedCard.Visibility = Visibility.Collapsed;
+                confirmMasterPwdBox.Clear();
+                confirmMasterField.Visibility = Visibility.Collapsed;
+                lockedScroll.Visibility = Visibility.Collapsed;
                 unlockedGrid.Visibility = Visibility.Visible;
                 if (lockNowBtn != null) lockNowBtn.Visibility = Visibility.Visible;
                 statusBadgeText.Text = "Unlocked · Auto-locks after 10m idle or screen lock";
@@ -708,12 +787,24 @@ internal static class DeskSpaceVaultProV380
             {
                 CryptographicOperations.ZeroMemory(utf8);
                 masterPwdBox.Clear();
+                confirmMasterPwdBox.Clear();
             }
+        }
+
+        void SubmitMasterPassword()
+        {
+            if (!vault.IsInitialized && !string.Equals(masterPwdBox.Password, confirmMasterPwdBox.Password, StringComparison.Ordinal))
+            {
+                lockErrorText.Text = "Master password and confirmation do not match.";
+                lockErrorText.Visibility = Visibility.Visible;
+                return;
+            }
+            PerformUnlock(masterPwdBox.Password);
         }
 
         unlockBtn = DeskSpaceFluentBackdropV380.CreatePillButton(
             vault.IsInitialized ? "Unlock Vault" : "Create Vault",
-            () => PerformUnlock(masterPwdBox.Password),
+            SubmitMasterPassword,
             primary: true,
             "Decrypt vault using PBKDF2 + AES-256-GCM");
         unlockBtn.Margin = new Thickness(0, 0, 8, 6);
@@ -751,7 +842,18 @@ internal static class DeskSpaceVaultProV380
             if (e.Key == System.Windows.Input.Key.Enter)
             {
                 e.Handled = true;
-                PerformUnlock(masterPwdBox.Password);
+                if (vault.IsInitialized)
+                    SubmitMasterPassword();
+                else
+                    confirmMasterPwdBox.Focus();
+            }
+        };
+        confirmMasterPwdBox.KeyDown += (_, e) =>
+        {
+            if (e.Key == System.Windows.Input.Key.Enter)
+            {
+                e.Handled = true;
+                SubmitMasterPassword();
             }
         };
 
@@ -1044,7 +1146,9 @@ internal static class DeskSpaceVaultProV380
             Margin = new Thickness(0, 0, 0, 10)
         });
         var expPass1 = new PasswordBox { MinHeight = 34, Margin = new Thickness(0, 2, 0, 8) };
+        DeskSpaceDesignV283.PasswordInput(expPass1, palette);
         var expPass2 = new PasswordBox { MinHeight = 34, Margin = new Thickness(0, 2, 0, 10) };
+        DeskSpaceDesignV283.PasswordInput(expPass2, palette);
         var expStatus = new TextBlock { FontSize = 12, TextWrapping = TextWrapping.Wrap, Foreground = DeskSpaceDesignV283.Solid(palette.Muted), Margin = new Thickness(0, 8, 0, 0) };
         exportInner.Children.Add(new TextBlock { Text = "Backup Passphrase (8+ characters)", FontSize = 11.5, Foreground = DeskSpaceDesignV283.Solid(palette.Muted) });
         exportInner.Children.Add(expPass1);
@@ -1099,6 +1203,7 @@ internal static class DeskSpaceVaultProV380
             Margin = new Thickness(0, 0, 0, 10)
         });
         var impFileBox = MakeField("Path to .dsbak backup archive");
+        DeskSpaceFluentBackdropV380.AttachPlaceholder(impFileBox, "Select or paste .dsbak backup archive path…");
         var pickFileBtn = DeskSpaceFluentBackdropV380.CreatePillButton("Browse...", () =>
         {
             var dlg = new OpenFileDialog
@@ -1110,14 +1215,16 @@ internal static class DeskSpaceVaultProV380
             if (dlg.ShowDialog(win) == true)
                 impFileBox.Text = dlg.FileName;
         }, primary: false);
-        var impRow = new DockPanel { Margin = new Thickness(0, 0, 0, 8) };
+        var impRow = new DockPanel { Margin = new Thickness(0, 2, 0, 8) };
         DockPanel.SetDock(pickFileBtn, Dock.Right);
         pickFileBtn.Margin = new Thickness(8, 0, 0, 0);
         impRow.Children.Add(pickFileBtn);
         impRow.Children.Add(impFileBox);
 
         var impPass = new PasswordBox { MinHeight = 34, Margin = new Thickness(0, 2, 0, 10) };
+        DeskSpaceDesignV283.PasswordInput(impPass, palette);
         var impStatus = new TextBlock { FontSize = 12, TextWrapping = TextWrapping.Wrap, Foreground = DeskSpaceDesignV283.Solid(palette.Muted), Margin = new Thickness(0, 8, 0, 0) };
+        importInner.Children.Add(new TextBlock { Text = "Backup File (.dsbak)", FontSize = 11.5, Foreground = DeskSpaceDesignV283.Solid(palette.Muted) });
         importInner.Children.Add(impRow);
         importInner.Children.Add(new TextBlock { Text = "Backup Passphrase", FontSize = 11.5, Foreground = DeskSpaceDesignV283.Solid(palette.Muted) });
         importInner.Children.Add(impPass);
@@ -1258,10 +1365,11 @@ internal static class DeskSpaceVaultProV380
 
     private sealed record VaultEntryRow(Guid Id, string Label, string Username, bool HasTotp)
     {
+        public string DisplayTitle => HasTotp ? $"{Label} [2FA]" : Label;
+
         public override string ToString()
         {
-            string badge = HasTotp ? " [2FA]" : "";
-            return string.IsNullOrWhiteSpace(Username) ? $"{Label}{badge}" : $"{Label}{badge}\n{Username}";
+            return string.IsNullOrWhiteSpace(Username) ? DisplayTitle : $"{DisplayTitle}\n{Username}";
         }
     }
 }

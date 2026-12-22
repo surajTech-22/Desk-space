@@ -3225,6 +3225,171 @@ internal static class Program
         }
     }
 
+    private static void TestAllPanelsPolishAndAutomationTriggersV380(Assembly asm)
+    {
+        var fluentType = asm.GetType("DeskSpace.DeskSpaceFluentBackdropV380", true)!;
+        var designType = asm.GetType("DeskSpace.DeskSpaceDesignV283", true)!;
+        var appType = asm.GetType("DeskSpace.DeskSpaceAppearanceV148", true)!;
+        var themeType = asm.GetType("DeskSpace.DeskSpaceDonutThemeV380", true)!;
+        var autoType = asm.GetType("DeskSpace.DeskSpaceAutomationProV380", true)!;
+        var cmdType = asm.GetType("DeskSpace.DeskSpaceCommandBarV380", true)!;
+        var ruleType = asm.GetType("DeskSpace.RoutineRuleV380", true)!;
+        var actionType = asm.GetType("DeskSpace.RoutineActionV380", true)!;
+
+        // 1. Control Resource Styles (ComboBox, ComboBoxItem, PasswordBox) & PasswordInput in Dark theme
+        var testWin = new Window();
+        InvokeStatic(fluentType, "ApplyToWindow", testWin, false);
+        Check(testWin.Resources[typeof(System.Windows.Controls.ComboBox)] is Style,
+            "ApplyToWindow must register Style for ComboBox.");
+        Check(testWin.Resources[typeof(ComboBoxItem)] is Style,
+            "ApplyToWindow must register Style for ComboBoxItem.");
+        Check(testWin.Resources[typeof(PasswordBox)] is Style,
+            "ApplyToWindow must register Style for PasswordBox.");
+
+        object darkPalette = designType.GetMethod("Resolve", AnyStatic)!
+            .Invoke(null, new object[] { true, false, Color.FromRgb(130, 145, 255) })!;
+        var darkWin = new Window();
+        fluentType.GetMethod("ApplyControlResourceStyles", AnyStatic)!
+            .Invoke(null, new object?[] { darkWin, darkPalette });
+        Check(darkWin.Resources[typeof(System.Windows.Controls.ComboBox)] is Style &&
+              darkWin.Resources[typeof(ComboBoxItem)] is Style &&
+              darkWin.Resources[typeof(PasswordBox)] is Style,
+            "ApplyControlResourceStyles must register ComboBox, ComboBoxItem, and PasswordBox styles.");
+
+        var pwdBox = new PasswordBox();
+        designType.GetMethod("PasswordInput", AnyStatic)!.Invoke(null, new object?[] { pwdBox, darkPalette });
+        Color expectedInputBg = (Color)designType.GetMethod("InputBg", AnyStatic)!.Invoke(null, new object[] { darkPalette })!;
+        Color expectedDarkText = GetProp<Color>(darkPalette, "Text");
+        Color expectedCaret = (Color)designType.GetMethod("AccentText", AnyStatic)!.Invoke(null, new[] { darkPalette })!;
+        Check(pwdBox.Background is SolidColorBrush pbg && pbg.Color == expectedInputBg,
+            "PasswordInput must apply Dark InputBg background.");
+        Check(pwdBox.Foreground is SolidColorBrush pfg && pfg.Color == expectedDarkText,
+            "PasswordInput must apply Dark readable Text foreground.");
+        Check(pwdBox.CaretBrush is SolidColorBrush pcb && pcb.Color == expectedCaret,
+            "PasswordInput must apply Dark AccentText CaretBrush.");
+
+        // 2. Automation Pro pure trigger matchers & preserved IsActionSafe checks
+        var matchesSchedule = autoType.GetMethod("MatchesScheduleSlot", AnyStatic)!;
+        var matchesApp = autoType.GetMethod("MatchesAppCategory", AnyStatic)!;
+        var matchesTopo = autoType.GetMethod("MatchesTopologySignature", AnyStatic)!;
+        var isActionSafe = autoType.GetMethod("IsActionSafe", AnyStatic)!;
+
+        Check((bool)matchesSchedule.Invoke(null, new object?[] { "09:30, 18:45", new DateTime(2026, 12, 22, 9, 30, 0) })!,
+            "MatchesScheduleSlot must match matching HH:mm slot.");
+        Check(!(bool)matchesSchedule.Invoke(null, new object?[] { "09:30, 18:45", new DateTime(2026, 12, 22, 10, 15, 0) })!,
+            "MatchesScheduleSlot must reject non-matching time.");
+
+        Check((bool)matchesApp.Invoke(null, new object?[] { "Coding, Design", "coding" })!,
+            "MatchesAppCategory must match category case-insensitively.");
+        Check(!(bool)matchesApp.Invoke(null, new object?[] { "Coding", "Finance" })!,
+            "MatchesAppCategory must reject unrelated category.");
+
+        Check((bool)matchesTopo.Invoke(null, new object?[] { "2:1920x1080+2560x1440", "2:1920x1080+2560x1440" })!,
+            "MatchesTopologySignature must match exact topology signature.");
+        Check(!(bool)matchesTopo.Invoke(null, new object?[] { "2:1920x1080+2560x1440", "1:1920x1080" })!,
+            "MatchesTopologySignature must reject changed topology signature.");
+
+        foreach (string unsafeTarget in new[] { "powershell.exe", "cmd.exe", @"C:\temp\job.bat", @"C:\temp\run.ps1", @"C:\temp\hook.py" })
+        {
+            object unsafeAct = Activator.CreateInstance(actionType, new object?[] { "OpenAppOrUrl", unsafeTarget, "BlockedTest" })!;
+            object?[] safeArgs = { unsafeAct, null };
+            bool allowed = (bool)isActionSafe.Invoke(null, safeArgs)!;
+            Check(!allowed && !string.IsNullOrWhiteSpace(safeArgs[1] as string),
+                $"IsActionSafe must continue rejecting dangerous target '{unsafeTarget}'.");
+        }
+
+        // 3. Automation Pro routine saved to store appears in Command Bar search
+        string routinesPath = (string)autoType.GetProperty("DefaultRoutinesPath", AnyStatic)!.GetValue(null)!;
+        bool hadRoutines = File.Exists(routinesPath);
+        byte[]? origRoutineBytes = hadRoutines ? File.ReadAllBytes(routinesPath) : null;
+        DateTime origRoutineTime = hadRoutines ? File.GetLastWriteTimeUtc(routinesPath) : DateTime.MinValue;
+        try
+        {
+            string markerName = "R380VerifyRoutine_" + Guid.NewGuid().ToString("N")[..6];
+            object store = autoType.GetMethod("LoadStore", AnyStatic)!.Invoke(null, new object?[] { null })!;
+            var rulesProp = store.GetType().GetProperty("Rules")!;
+            var rulesList = (System.Collections.IList)rulesProp.GetValue(store)!;
+
+            var actionListType = typeof(List<>).MakeGenericType(actionType);
+            var acts = (System.Collections.IList)Activator.CreateInstance(actionListType)!;
+            acts.Add(Activator.CreateInstance(actionType, new object?[] { "StartFocusTimer", "25", "Focus 25" })!);
+
+            object testRule = Activator.CreateInstance(ruleType, new object?[]
+            {
+                Guid.NewGuid(), markerName, true, "Manual", "", acts
+            })!;
+            rulesList.Add(testRule);
+            autoType.GetMethod("SaveStore", AnyStatic)!.Invoke(null, new object?[] { store, null });
+
+            var hits = (System.Collections.IEnumerable)cmdType.GetMethod("Search", AnyStatic)!
+                .Invoke(null, new object?[] { markerName, null })!;
+            bool foundRoutineHit = false;
+            foreach (object hit in hits)
+            {
+                string cat = GetProp<string>(hit, "Category");
+                string title = GetProp<string>(hit, "Title");
+                if (cat == "Automation" && title.Contains(markerName, StringComparison.Ordinal))
+                {
+                    foundRoutineHit = true;
+                    break;
+                }
+            }
+            Check(foundRoutineHit, "Saved Automation Pro routine must appear in DeskSpaceCommandBarV380.Search under Automation.");
+        }
+        finally
+        {
+            try
+            {
+                if (hadRoutines && origRoutineBytes != null)
+                {
+                    File.WriteAllBytes(routinesPath, origRoutineBytes);
+                    File.SetLastWriteTimeUtc(routinesPath, origRoutineTime);
+                }
+                else if (!hadRoutines && File.Exists(routinesPath))
+                {
+                    File.Delete(routinesPath);
+                }
+            }
+            catch { }
+        }
+
+        // 4. Donut ResolveWedge text contrast across Light Aurora Amber and Dark MinimalWireframe Amber
+        var resolveWedge = themeType.GetMethod("ResolveWedge", AnyStatic)!;
+        var contrastRatio = designType.GetMethod("ContrastRatio", AnyStatic)!;
+        double Ratio(Color a, Color b) => (double)contrastRatio.Invoke(null, new object[] { a, b })!;
+
+        object lightAuroraApp = Activator.CreateInstance(appType, true)!;
+        InvokeStatic(appType, "ApplyDonutPresetDefaults", lightAuroraApp, "AuroraGradient");
+        SetProp(lightAuroraApp, "Mode", "Light");
+        SetProp(lightAuroraApp, "Accent", "#F59E0B");
+
+        object lightAuroraVisual = resolveWedge.Invoke(null, new object?[] { lightAuroraApp, false, 1, 0, false, true, false })!;
+        var lightAuroraFg = GetProp<System.Windows.Media.Brush>(lightAuroraVisual, "TextBrush") as SolidColorBrush;
+        var lightAuroraFill = GetProp<System.Windows.Media.Brush>(lightAuroraVisual, "Fill") as LinearGradientBrush;
+        Check(lightAuroraFg != null && lightAuroraFill != null && lightAuroraFill.GradientStops.Count >= 2,
+            "AuroraGradient active wedge must return SolidColorBrush TextBrush and LinearGradientBrush Fill.");
+
+        Color s0 = lightAuroraFill!.GradientStops[0].Color;
+        Color s1 = lightAuroraFill.GradientStops[^1].Color;
+        Color mid = Color.FromRgb(
+            (byte)Math.Round((s0.R + s1.R) * 0.5),
+            (byte)Math.Round((s0.G + s1.G) * 0.5),
+            (byte)Math.Round((s0.B + s1.B) * 0.5));
+        double auroraContrast = Ratio(lightAuroraFg!.Color, mid);
+        Check(auroraContrast >= 4.5,
+            $"Light AuroraGradient + Amber active wedge contrast {auroraContrast:F2} must be >= 4.5.");
+
+        object darkWireApp = Activator.CreateInstance(appType, true)!;
+        InvokeStatic(appType, "ApplyDonutPresetDefaults", darkWireApp, "MinimalWireframe");
+        SetProp(darkWireApp, "Mode", "Dark");
+        SetProp(darkWireApp, "Accent", "#F59E0B");
+
+        object darkWireVisual = resolveWedge.Invoke(null, new object?[] { darkWireApp, false, 0, 0, true, false, false })!;
+        var darkWireFg = GetProp<System.Windows.Media.Brush>(darkWireVisual, "TextBrush") as SolidColorBrush;
+        Check(darkWireFg != null && darkWireFg.Color.R >= 200 && darkWireFg.Color.G >= 200 && darkWireFg.Color.B >= 200,
+            $"Dark MinimalWireframe + Amber isAction wedge must use light text ink, got {darkWireFg?.Color}.");
+    }
+
     [STAThread]
     private static int Main()
     {
@@ -3257,6 +3422,7 @@ internal static class Program
             TestFileToolkitV380(asm);
             TestFocusRingAndWindowPowerV380(asm);
             TestClipboardEcosystemAutomationLocalAiHubV380(asm);
+            TestAllPanelsPolishAndAutomationTriggersV380(asm);
             Console.WriteLine("R380 PASS: All 16 ModernV380 modules, Pinned App Compatible Files (Tally/Excel/Recent-first), and hub invariants verified.");
             return 0;
         }

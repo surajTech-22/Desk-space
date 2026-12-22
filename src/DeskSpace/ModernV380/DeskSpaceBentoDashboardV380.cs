@@ -283,6 +283,7 @@ internal static class DeskSpaceBentoDashboardV380
                 RefreshAgendaCard();
             }
 
+            DeskSpaceFluentBackdropV380.AttachPlaceholder(quickRemBox, "Quick reminder due in 1h…");
             var addRemBtn = DeskSpaceFluentBackdropV380.CreatePillButton("+ 1h", AddQuickReminder, primary: true, "Add reminder due in 1 hour");
             addRemBtn.Margin = new Thickness(6, 0, 0, 0);
             DockPanel.SetDock(addRemBtn, Dock.Right);
@@ -297,6 +298,13 @@ internal static class DeskSpaceBentoDashboardV380
                 }
             };
 
+            agendaInner.Children.Add(new TextBlock
+            {
+                Text = "Quick Reminder (+1h)",
+                FontSize = 11.5,
+                Foreground = DeskSpaceDesignV283.Solid(palette.Muted),
+                Margin = new Thickness(0, 0, 0, 4)
+            });
             agendaInner.Children.Add(quickRemRow);
             agendaInner.Children.Add(agendaItemsHost);
             var agendaCard = DeskSpaceFluentBackdropV380.CreateCard(agendaInner, palette);
@@ -462,11 +470,26 @@ internal static class DeskSpaceBentoDashboardV380
                     files.Length > 0)
                 {
                     var snap = DeskSpaceDeskTouchBridgeV378.Current;
-                    int targetId = snap.ActiveTargetId != int.MinValue
-                        ? snap.ActiveTargetId
-                        : (snap.Devices.FirstOrDefault(d => !d.IsLocal)?.Id ?? 0);
-                    DeskSpaceDeskTouchBridgeV378.DropFilePathAsync(targetId, files[0]);
-                    dtHintText.Text = $"Sent '{System.IO.Path.GetFileName(files[0])}' to device #{targetId}.";
+                    var target = snap.Devices.FirstOrDefault(d => d.Id == snap.ActiveTargetId && !d.IsLocal && d.SupportsInput)
+                                 ?? snap.Devices.FirstOrDefault(d => !d.IsLocal && d.SupportsInput);
+                    if (target == null)
+                    {
+                        dtHintText.Text = snap.IsLive
+                            ? "No connected remote DeskTouch device available."
+                            : "DeskTouch Vision is offline — click Open Hub → to launch or connect.";
+                        e.Handled = true;
+                        return;
+                    }
+
+                    var validFiles = files.Where(System.IO.File.Exists).ToList();
+                    foreach (string fp in validFiles)
+                        DeskSpaceDeskTouchBridgeV378.DropFilePathAsync(target.Id, fp);
+
+                    dtHintText.Text = validFiles.Count == 1
+                        ? $"Sent '{System.IO.Path.GetFileName(validFiles[0])}' to {target.Name}."
+                        : validFiles.Count > 1
+                            ? $"Sent {validFiles.Count} file(s) to {target.Name}."
+                            : "No valid files found to send.";
                     e.Handled = true;
                 }
             };
@@ -529,10 +552,10 @@ internal static class DeskSpaceBentoDashboardV380
             var scratchTitleBox = new TextBox
             {
                 Text = savedScratchTitle,
-                Margin = new Thickness(0, 0, 0, 6),
                 ToolTip = "Quick note title"
             };
             DeskSpaceDesignV283.Input(scratchTitleBox, palette);
+            DeskSpaceFluentBackdropV380.AttachPlaceholder(scratchTitleBox, "Quick note title…");
             AutomationProperties.SetName(scratchTitleBox, "Scratchpad note title");
             activeScratchTitleBox = scratchTitleBox;
 
@@ -543,10 +566,10 @@ internal static class DeskSpaceBentoDashboardV380
                 TextWrapping = TextWrapping.Wrap,
                 Height = 68,
                 VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-                Margin = new Thickness(0, 0, 0, 8),
                 ToolTip = "Quick note body (Markdown & #tags supported)"
             };
             DeskSpaceDesignV283.Input(scratchBodyBox, palette);
+            DeskSpaceFluentBackdropV380.AttachPlaceholder(scratchBodyBox, "Quick note body, checklist, or #tag…");
             AutomationProperties.SetName(scratchBodyBox, "Scratchpad note content");
             activeScratchBodyBox = scratchBodyBox;
 
@@ -583,8 +606,8 @@ internal static class DeskSpaceBentoDashboardV380
             scratchFooter.Children.Add(saveScratchBtn);
             scratchFooter.Children.Add(scratchFeedback);
 
-            scratchInner.Children.Add(scratchTitleBox);
-            scratchInner.Children.Add(scratchBodyBox);
+            scratchInner.Children.Add(DeskSpaceFluentBackdropV380.CreateLabeledField("Title", scratchTitleBox, palette, 6));
+            scratchInner.Children.Add(DeskSpaceFluentBackdropV380.CreateLabeledField("Note Body", scratchBodyBox, palette, 8));
             scratchInner.Children.Add(scratchFooter);
 
             var scratchCard = DeskSpaceFluentBackdropV380.CreateCard(scratchInner, palette);
@@ -735,14 +758,16 @@ internal static class DeskSpaceBentoDashboardV380
             {
                 FontSize = 12.5,
                 Foreground = DeskSpaceDesignV283.Solid(palette.Text),
-                Margin = new Thickness(0, 0, 0, 3)
+                Margin = new Thickness(0, 0, 0, 3),
+                TextTrimming = TextTrimming.CharacterEllipsis
             };
             var localNetText = new TextBlock
             {
                 Text = netSpeedText?.Text ?? "Network: ↓ —    ↑ —",
                 FontFamily = new FontFamily("Consolas, Cascadia Mono, Segoe UI"),
                 FontSize = 12.5,
-                Foreground = DeskSpaceDesignV283.Solid(palette.Muted)
+                Foreground = DeskSpaceDesignV283.Solid(palette.Muted),
+                TextTrimming = TextTrimming.CharacterEllipsis
             };
             netSpeedText = localNetText;
             sysLeft.Children.Add(memoryText);

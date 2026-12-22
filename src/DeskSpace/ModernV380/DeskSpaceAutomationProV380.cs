@@ -1,8 +1,10 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
 using System.Threading;
@@ -10,6 +12,8 @@ using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
+using System.Windows.Threading;
+using Win32OpenFileDialog = Microsoft.Win32.OpenFileDialog;
 using WpfBrushes = System.Windows.Media.Brushes;
 using WpfCheckBox = System.Windows.Controls.CheckBox;
 using WpfColor = System.Windows.Media.Color;
@@ -91,6 +95,299 @@ internal static class DeskSpaceAutomationProV380
 
     internal static string DefaultHistoryPath =>
         System.IO.Path.Combine(WorkspaceStore.Root, "routine-history-v380.json");
+
+    private static readonly object TriggerLock = new();
+    private static bool _triggersStarted;
+    private static DispatcherTimer? _scheduleTimer;
+    private static DispatcherTimer? _appCategoryTimer;
+    private static string _lastObservedAppCategory = "";
+    private static readonly HashSet<string> FiredScheduleSlots = new(StringComparer.Ordinal);
+    private static readonly Dictionary<Guid, DateTime> LastRuleTriggerUtc = new();
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetForegroundWindow();
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern IntPtr OpenProcess(uint dwDesiredAccess, [MarshalAs(UnmanagedType.Bool)] bool bInheritHandle, uint dwProcessId);
+
+    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool QueryFullProcessImageName(IntPtr hProcess, uint dwFlags, StringBuilder lpExeName, ref int lpdwSize);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool CloseHandle(IntPtr hObject);
+
+    internal static bool MatchesScheduleSlot(string? triggerValue, DateTime localNow)
+    {
+        if (string.IsNullOrWhiteSpace(triggerValue))
+            return false;
+
+        foreach (string raw in triggerValue.Split(new[] { ',', ';' }, StringSplitOptions.RemoveEmptyEntries))
+        {
+            string slot = raw.Trim();
+            if (DateTime.TryParseExact(slot, new[] { "HH:mm", "H:mm" }, CultureInfo.InvariantCulture, DateTimeStyles.None, out var parsed) &&
+                parsed.Hour == localNow.Hour &&
+                parsed.Minute == localNow.Minute)
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    internal static bool MatchesAppCategory(string? triggerValue, string? currentCategory)
+    {
+        if (string.IsNullOrWhiteSpace(triggerValue) || string.IsNullOrWhiteSpace(currentCategory))
+            return false;
+
+        string targetCat = currentCategory.Trim();
+        foreach (string raw in triggerValue.Split(new[] { ',', ';' }, StringSplitOptions.RemoveEmptyEntries))
+        {
+            string item = raw.Trim();
+            if (item == "*" || string.Equals(item, targetCat, StringComparison.OrdinalIgnoreCase))
+                return true;
+        }
+        return false;
+    }
+
+    internal static bool MatchesTopologySignature(string? triggerValue, string? currentSignature)
+    {
+        if (string.IsNullOrWhiteSpace(triggerValue) || triggerValue.Trim() == "*")
+            return true;
+        if (string.IsNullOrWhiteSpace(currentSignature))
+            return false;
+
+        string actual = currentSignature.Trim();
+        foreach (string raw in triggerValue.Split(new[] { ',', ';' }, StringSplitOptions.RemoveEmptyEntries))
+        {
+            string item = raw.Trim();
+            if (item == "*" || string.Equals(item, actual, StringComparison.OrdinalIgnoreCase))
+                return true;
+        }
+        return false;
+    }
+
+    private static string? TryGetForegroundProcessNameFast()
+    {
+        IntPtr hwnd = GetForegroundWindow();
+        if (hwnd == IntPtr.Zero)
+            return null;
+        _ = GetWindowThreadProcessId(hwnd, out uint pid);
+        if (pid == 0 || pid == (uint)Environment.ProcessId)
+            return null;
+
+        IntPtr hProc = OpenProcess(0x1000, false, pid);
+        if (hProc == IntPtr.Zero)
+            return null;
+        try
+        {
+            var sb = new StringBuilder(512);
+            int cap = sb.Capacity;
+            if (!QueryFullProcessImageName(hProc, 0, sb, ref cap) || cap <= 0)
+                return null;
+            return System.IO.Path.GetFileNameWithoutExtension(sb.ToString());
+        }
+        catch
+        {
+            return null;
+        }
+        finally
+        {
+            CloseHandle(hProc);
+        }
+    }
+
+    internal static void EnsureTriggersStarted(Dispatcher dispatcher)
+    {
+        if (dispatcher == null)
+            return;
+
+        lock (TriggerLock)
+        {
+            if (_triggersStarted)
+                return;
+            _triggersStarted = true;
+
+            _scheduleTimer = new DispatcherTimer(DispatcherPriority.Background, dispatcher)
+            {
+                Interval = TimeSpan.FromSeconds(20)
+            };
+            _scheduleTimer.Tick += (_, _) => CheckScheduledTriggers();
+            _scheduleTimer.Start();
+
+            _appCategoryTimer = new DispatcherTimer(DispatcherPriority.Background, dispatcher)
+            {
+                Interval = TimeSpan.FromSeconds(3)
+            };
+            _appCategoryTimer.Tick += (_, _) => CheckForegroundCategoryTrigger();
+            _appCategoryTimer.Start();
+
+            MonitorTopologyV380.TopologyChanged += OnMonitorTopologyChanged;
+        }
+    }
+
+    private static void CheckScheduledTriggers()
+    {
+        try
+        {
+            var now = DateTime.Now;
+            var store = LoadStore();
+            foreach (var rule in store.Rules)
+            {
+                if (!rule.Enabled || !string.Equals(rule.TriggerType, "Schedule", StringComparison.OrdinalIgnoreCase))
+                    continue;
+                if (!MatchesScheduleSlot(rule.TriggerValue, now))
+                    continue;
+
+                string slotKey = $"{rule.Id:N}|{now:yyyy-MM-dd HH:mm}";
+                lock (TriggerLock)
+                {
+                    if (FiredScheduleSlots.Count > 200)
+                        FiredScheduleSlots.Clear();
+                    if (!FiredScheduleSlots.Add(slotKey))
+                        continue;
+                }
+                _ = ExecuteAsync(rule);
+            }
+        }
+        catch
+        {
+        }
+    }
+
+    private static void CheckForegroundCategoryTrigger()
+    {
+        try
+        {
+            string? proc = TryGetForegroundProcessNameFast();
+            if (string.IsNullOrEmpty(proc))
+                return;
+
+            string cat = ClassifyAppExtended(proc);
+            if (string.Equals(cat, _lastObservedAppCategory, StringComparison.OrdinalIgnoreCase))
+                return;
+            _lastObservedAppCategory = cat;
+
+            var store = LoadStore();
+            var utcNow = DateTime.UtcNow;
+            foreach (var rule in store.Rules)
+            {
+                if (!rule.Enabled || !string.Equals(rule.TriggerType, "AppCategory", StringComparison.OrdinalIgnoreCase))
+                    continue;
+                if (!MatchesAppCategory(rule.TriggerValue, cat))
+                    continue;
+
+                lock (TriggerLock)
+                {
+                    if (LastRuleTriggerUtc.TryGetValue(rule.Id, out var prev) && (utcNow - prev).TotalSeconds < 60)
+                        continue;
+                    LastRuleTriggerUtc[rule.Id] = utcNow;
+                }
+                _ = ExecuteAsync(rule);
+            }
+        }
+        catch
+        {
+        }
+    }
+
+    private static void OnMonitorTopologyChanged(string signature)
+    {
+        try
+        {
+            var store = LoadStore();
+            var utcNow = DateTime.UtcNow;
+            foreach (var rule in store.Rules)
+            {
+                if (!rule.Enabled || !string.Equals(rule.TriggerType, "MonitorTopology", StringComparison.OrdinalIgnoreCase))
+                    continue;
+                if (!MatchesTopologySignature(rule.TriggerValue, signature))
+                    continue;
+
+                lock (TriggerLock)
+                {
+                    if (LastRuleTriggerUtc.TryGetValue(rule.Id, out var prev) && (utcNow - prev).TotalSeconds < 10)
+                        continue;
+                    LastRuleTriggerUtc[rule.Id] = utcNow;
+                }
+                _ = ExecuteAsync(rule);
+            }
+        }
+        catch
+        {
+        }
+    }
+
+    internal static (string Placeholder, string Help) GetTriggerHint(string? triggerType) => (triggerType ?? "") switch
+    {
+        "AppCategory" => ("e.g. Coding, Accounting, Meetings, Design, Excel", "Runs when foreground app enters category: Coding, Accounting, Meetings, Design, Excel, Browser, Documents, Files, Media, or *"),
+        "MonitorTopology" => ("Monitor signature or * for any monitor change", "Runs when monitors connect/disconnect. Enter exact signature or * for any display change"),
+        "Schedule" => ("24h HH:mm (e.g. 09:30 or 09:30,14:00)", "Runs once daily at each listed local 24h HH:mm time (checked every 20s)"),
+        _ => ("Not needed for Manual trigger", "Manual routines run via 'Run Now' or the Alt+Space Command Bar")
+    };
+
+    internal static (string Placeholder, string Help, bool SupportsBrowse) GetActionHint(string? kind) => (kind ?? "") switch
+    {
+        "ApplyWindowLayout" => ("Saved window layout name", "Enter a saved Window Power layout name (or click Pick/Browse to choose one)", true),
+        "StartFocusTimer" => ("Minutes or Minutes|Label (e.g. 25|Deep Work)", "Enter 1–240 minutes, optionally '|Session Label' (e.g. 50|Closing Books)", false),
+        "SwitchDeskTouchProfile" => ("DeskTouch profile name", "Enter DeskTouch profile name (1–40 safe chars, e.g. Work or Travel)", false),
+        "SwitchThemeMode" => ("Light, Dark, or System", "Enter Light, Dark, or System", false),
+        "OpenAppOrUrl" => ("https://... or full path to .exe / file", "Enter an http(s) URL or an existing file/.exe path (or click Pick/Browse)", true),
+        "CopySnippet" => ("Text to copy to clipboard", "Enter exact text that this step copies to clipboard", false),
+        _ => ("Target value", "Enter target parameter for this action", false)
+    };
+
+    private static void OpenTargetPicker(
+        string actionKind,
+        WpfTextBox targetBox,
+        FrameworkElement anchorControl,
+        TextBlock statusText)
+    {
+        if (string.Equals(actionKind, "OpenAppOrUrl", StringComparison.Ordinal))
+        {
+            var dlg = new Win32OpenFileDialog
+            {
+                Title = "Select application or file to open",
+                Filter = "Applications & Files|*.exe;*.lnk;*.xlsx;*.pdf;*.docx;*.txt|All Files|*.*",
+                CheckFileExists = true
+            };
+            var ownerWin = Window.GetWindow(anchorControl);
+            if (ownerWin != null ? dlg.ShowDialog(ownerWin) == true : dlg.ShowDialog() == true)
+            {
+                targetBox.Text = dlg.FileName;
+                statusText.Text = "Selected file/app: " + System.IO.Path.GetFileName(dlg.FileName);
+            }
+            return;
+        }
+
+        if (string.Equals(actionKind, "ApplyWindowLayout", StringComparison.Ordinal))
+        {
+            var profiles = MonitorTopologyV380.LoadSavedLayoutProfiles();
+            if (profiles.Count == 0)
+            {
+                statusText.Text = "No saved Window Layouts found yet. Save one in Window Power Studio first.";
+                return;
+            }
+            var cm = new ContextMenu();
+            foreach (var prof in profiles)
+            {
+                string profName = prof.Name;
+                var mi = new MenuItem { Header = profName };
+                mi.Click += (_, _) =>
+                {
+                    targetBox.Text = profName;
+                    statusText.Text = $"Selected layout '{profName}'.";
+                };
+                cm.Items.Add(mi);
+            }
+            cm.PlacementTarget = anchorControl;
+            cm.IsOpen = true;
+        }
+    }
 
     internal static string ClassifyAppExtended(string? processName)
     {
@@ -612,18 +909,61 @@ internal static class DeskSpaceAutomationProV380
         DockPanel.SetDock(rulesList, Dock.Left);
         root.Children.Add(rulesList);
 
-        var nameBox = new WpfTextBox { Margin = new Thickness(0, 0, 0, 6) };
+        var nameBox = new WpfTextBox();
         DeskSpaceDesignV283.Input(nameBox, p);
-        var enabledCheck = new WpfCheckBox { Content = "Enabled", IsChecked = true, Foreground = DeskSpaceDesignV283.Solid(p.Text), Margin = new Thickness(0, 0, 0, 6) };
+        DeskSpaceFluentBackdropV380.AttachPlaceholder(nameBox, "e.g. Morning Accounting Setup");
+        var enabledCheck = new WpfCheckBox { Content = "Enabled", IsChecked = true, Foreground = DeskSpaceDesignV283.Solid(p.Text), Margin = new Thickness(0, 2, 0, 8) };
         var triggerTypeCombo = new WpfComboBox { ItemsSource = SupportedTriggerTypes, SelectedIndex = 0, Width = 170, Margin = new Thickness(0, 0, 8, 0) };
-        var triggerValBox = new WpfTextBox { MinWidth = 200 };
+        var triggerValBox = new WpfTextBox { MinWidth = 260 };
         DeskSpaceDesignV283.Input(triggerValBox, p);
 
+        var triggerHelp = new TextBlock
+        {
+            Foreground = DeskSpaceDesignV283.Solid(p.Muted),
+            FontSize = 11,
+            TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(0, 0, 0, 10)
+        };
+
+        void SyncTriggerUi()
+        {
+            string trig = triggerTypeCombo.SelectedItem as string ?? "Manual";
+            var (ph, help) = GetTriggerHint(trig);
+            DeskSpaceFluentBackdropV380.AttachPlaceholder(triggerValBox, ph);
+            triggerValBox.IsEnabled = !string.Equals(trig, "Manual", StringComparison.Ordinal);
+            triggerHelp.Text = help;
+        }
+        triggerTypeCombo.SelectionChanged += (_, _) => SyncTriggerUi();
+        SyncTriggerUi();
+
         var actionKindCombo = new WpfComboBox { ItemsSource = SupportedActionKinds, SelectedIndex = 0, Width = 190, Margin = new Thickness(0, 0, 8, 0) };
-        var actionTargetBox = new WpfTextBox { MinWidth = 220, Margin = new Thickness(0, 0, 8, 0) };
+        var actionTargetBox = new WpfTextBox { MinWidth = 240, Margin = new Thickness(0, 0, 8, 0) };
         DeskSpaceDesignV283.Input(actionTargetBox, p);
-        var actionLabelBox = new WpfTextBox { MinWidth = 140 };
+        var actionLabelBox = new WpfTextBox { MinWidth = 150, Margin = new Thickness(0, 0, 8, 0) };
         DeskSpaceDesignV283.Input(actionLabelBox, p);
+        DeskSpaceFluentBackdropV380.AttachPlaceholder(actionLabelBox, "Optional friendly label");
+
+        var actionHelp = new TextBlock
+        {
+            Foreground = DeskSpaceDesignV283.Solid(p.Muted),
+            FontSize = 11,
+            TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(0, 2, 0, 6)
+        };
+
+        System.Windows.Controls.Button? browseTargetBtn = null;
+        void SyncActionUi()
+        {
+            string kind = actionKindCombo.SelectedItem as string ?? "ApplyWindowLayout";
+            var (ph, help, canBrowse) = GetActionHint(kind);
+            DeskSpaceFluentBackdropV380.AttachPlaceholder(actionTargetBox, ph);
+            actionHelp.Text = help;
+            if (browseTargetBtn != null)
+            {
+                browseTargetBtn.IsEnabled = canBrowse;
+                browseTargetBtn.Content = string.Equals(kind, "ApplyWindowLayout", StringComparison.Ordinal) ? "Pick Layout…" : "Browse…";
+            }
+        }
 
         var stepsList = new System.Windows.Controls.ListBox { Height = 120, Margin = new Thickness(0, 0, 0, 8) };
         DeskSpaceDesignV283.Selection(stepsList, p);
@@ -680,27 +1020,35 @@ internal static class DeskSpaceAutomationProV380
                 draftActions.AddRange(r.Actions);
             RefreshDraftSteps();
             dryRunBox.Text = BuildDryRunSummary(r);
+            SyncTriggerUi();
         };
 
         var editor = new StackPanel();
         editor.Children.Add(DeskSpaceFluentBackdropV380.CreateSectionHeader("Routine Editor", p));
-        editor.Children.Add(new TextBlock { Text = "Routine Name", Foreground = DeskSpaceDesignV283.Solid(p.Muted), FontSize = 11.5 });
-        editor.Children.Add(nameBox);
+        editor.Children.Add(DeskSpaceFluentBackdropV380.CreateLabeledField("Routine Name", nameBox, p, 6));
         editor.Children.Add(enabledCheck);
 
-        var trigRow = new WrapPanel { Orientation = WpfOrientation.Horizontal, Margin = new Thickness(0, 0, 0, 8) };
-        trigRow.Children.Add(new TextBlock { Text = "Trigger:", Foreground = DeskSpaceDesignV283.Solid(p.Muted), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 6, 0) });
-        trigRow.Children.Add(triggerTypeCombo);
-        trigRow.Children.Add(new TextBlock { Text = "Value:", Foreground = DeskSpaceDesignV283.Solid(p.Muted), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(4, 0, 6, 0) });
-        trigRow.Children.Add(triggerValBox);
+        var trigRow = new WrapPanel { Orientation = WpfOrientation.Horizontal, Margin = new Thickness(0, 0, 0, 4) };
+        trigRow.Children.Add(DeskSpaceFluentBackdropV380.CreateLabeledField("Trigger", triggerTypeCombo, p, 2));
+        trigRow.Children.Add(DeskSpaceFluentBackdropV380.CreateLabeledField("Trigger Value", triggerValBox, p, 2));
         editor.Children.Add(trigRow);
+        editor.Children.Add(triggerHelp);
 
         editor.Children.Add(DeskSpaceFluentBackdropV380.CreateSectionHeader("Add Action Step", p));
-        var actRow = new WrapPanel { Orientation = WpfOrientation.Horizontal, Margin = new Thickness(0, 0, 0, 6) };
-        actRow.Children.Add(actionKindCombo);
-        actRow.Children.Add(actionTargetBox);
-        actRow.Children.Add(actionLabelBox);
+        var actFields = new WrapPanel { Orientation = WpfOrientation.Horizontal, Margin = new Thickness(0, 0, 0, 4) };
+        actFields.Children.Add(DeskSpaceFluentBackdropV380.CreateLabeledField("Action", actionKindCombo, p, 2));
+        actFields.Children.Add(DeskSpaceFluentBackdropV380.CreateLabeledField("Target (Required)", actionTargetBox, p, 2));
+        actFields.Children.Add(DeskSpaceFluentBackdropV380.CreateLabeledField("Label (Optional)", actionLabelBox, p, 2));
+        editor.Children.Add(actFields);
 
+        browseTargetBtn = DeskSpaceFluentBackdropV380.CreatePillButton("Pick Layout…", () =>
+            OpenTargetPicker(actionKindCombo.SelectedItem as string ?? "", actionTargetBox, browseTargetBtn!, status),
+            false, "Browse file/app or pick saved window layout");
+        browseTargetBtn.Margin = new Thickness(0, 0, 6, 0);
+        actionKindCombo.SelectionChanged += (_, _) => SyncActionUi();
+        SyncActionUi();
+
+        var actBtns = new WrapPanel { Orientation = WpfOrientation.Horizontal, Margin = new Thickness(0, 0, 0, 6) };
         var addStepBtn = DeskSpaceFluentBackdropV380.CreatePillButton("Add Step", () =>
         {
             var act = new RoutineActionV380(
@@ -716,7 +1064,7 @@ internal static class DeskSpaceAutomationProV380
             RefreshDraftSteps();
             status.Text = "Added validated step: " + reason;
         }, false, "Validate and append action step");
-        addStepBtn.Margin = new Thickness(6, 0, 6, 0);
+        addStepBtn.Margin = new Thickness(0, 0, 6, 0);
 
         var remStepBtn = DeskSpaceFluentBackdropV380.CreatePillButton("Remove Step", () =>
         {
@@ -728,9 +1076,11 @@ internal static class DeskSpaceAutomationProV380
             }
         }, false, "Remove selected step");
 
-        actRow.Children.Add(addStepBtn);
-        actRow.Children.Add(remStepBtn);
-        editor.Children.Add(actRow);
+        actBtns.Children.Add(browseTargetBtn);
+        actBtns.Children.Add(addStepBtn);
+        actBtns.Children.Add(remStepBtn);
+        editor.Children.Add(actBtns);
+        editor.Children.Add(actionHelp);
         editor.Children.Add(stepsList);
 
         var ruleBtns = new WrapPanel { Orientation = WpfOrientation.Horizontal, Margin = new Thickness(0, 0, 0, 8) };
@@ -823,15 +1173,30 @@ internal static class DeskSpaceAutomationProV380
 
         string[] categories = { "Coding", "Accounting", "Meetings", "Design", "Excel", "Documents", "Browser", "Files", "Media", "Other" };
         var catCombo = new WpfComboBox { ItemsSource = categories, SelectedIndex = 0, Width = 140, Margin = new Thickness(0, 0, 8, 0) };
-        var labelBox = new WpfTextBox { Width = 170, Margin = new Thickness(0, 0, 8, 0), ToolTip = "Button label" };
+        var labelBox = new WpfTextBox { Width = 175, Margin = new Thickness(0, 0, 8, 0), ToolTip = "Button label" };
         DeskSpaceDesignV283.Input(labelBox, p);
-        var kindCombo = new WpfComboBox { ItemsSource = SupportedActionKinds, SelectedIndex = 1, Width = 180, Margin = new Thickness(0, 0, 8, 0) };
-        var targetBox = new WpfTextBox { MinWidth = 200, Text = "25", ToolTip = "Target value" };
+        DeskSpaceFluentBackdropV380.AttachPlaceholder(labelBox, "e.g. Focus 25m");
+        var kindCombo = new WpfComboBox { ItemsSource = SupportedActionKinds, SelectedIndex = 1, Width = 185, Margin = new Thickness(0, 0, 8, 0) };
+        var targetBox = new WpfTextBox { MinWidth = 220, Text = "25", Margin = new Thickness(0, 0, 8, 0), ToolTip = "Target value" };
         DeskSpaceDesignV283.Input(targetBox, p);
 
-        var pinsList = new System.Windows.Controls.ListBox { Height = 240, Margin = new Thickness(0, 8, 0, 8) };
+        var pinsList = new System.Windows.Controls.ListBox { Height = 230, Margin = new Thickness(0, 8, 0, 8) };
         DeskSpaceDesignV283.Selection(pinsList, p);
-        var status = new TextBlock { Foreground = DeskSpaceDesignV283.Solid(p.Muted), Text = "Pin quick actions for Coding, Accounting, Meetings, Design, and other app categories." };
+        var status = new TextBlock { Foreground = DeskSpaceDesignV283.Solid(p.Muted), TextWrapping = TextWrapping.Wrap, Text = "Pin quick actions for Coding, Accounting, Meetings, Design, and other app categories." };
+
+        System.Windows.Controls.Button? browsePinBtn = null;
+        void SyncPinUi()
+        {
+            string kind = kindCombo.SelectedItem as string ?? "StartFocusTimer";
+            var (ph, help, canBrowse) = GetActionHint(kind);
+            DeskSpaceFluentBackdropV380.AttachPlaceholder(targetBox, ph);
+            status.Text = help;
+            if (browsePinBtn != null)
+            {
+                browsePinBtn.IsEnabled = canBrowse;
+                browsePinBtn.Content = string.Equals(kind, "ApplyWindowLayout", StringComparison.Ordinal) ? "Pick Layout…" : "Browse…";
+            }
+        }
 
         void RefreshPins()
         {
@@ -841,12 +1206,19 @@ internal static class DeskSpaceAutomationProV380
         }
 
         var row = new WrapPanel { Orientation = WpfOrientation.Horizontal, Margin = new Thickness(0, 0, 0, 8) };
-        row.Children.Add(catCombo);
-        row.Children.Add(labelBox);
-        row.Children.Add(kindCombo);
-        row.Children.Add(targetBox);
+        row.Children.Add(DeskSpaceFluentBackdropV380.CreateLabeledField("App Category", catCombo, p, 4));
+        row.Children.Add(DeskSpaceFluentBackdropV380.CreateLabeledField("Pin Label", labelBox, p, 4));
+        row.Children.Add(DeskSpaceFluentBackdropV380.CreateLabeledField("Action", kindCombo, p, 4));
+        row.Children.Add(DeskSpaceFluentBackdropV380.CreateLabeledField("Target (Required)", targetBox, p, 4));
 
         var btns = new WrapPanel { Orientation = WpfOrientation.Horizontal };
+        browsePinBtn = DeskSpaceFluentBackdropV380.CreatePillButton("Browse…", () =>
+            OpenTargetPicker(kindCombo.SelectedItem as string ?? "", targetBox, browsePinBtn!, status),
+            false, "Browse file/app or pick saved window layout");
+        browsePinBtn.Margin = new Thickness(0, 0, 8, 4);
+        kindCombo.SelectionChanged += (_, _) => SyncPinUi();
+        SyncPinUi();
+
         var addPinBtn = DeskSpaceFluentBackdropV380.CreatePillButton("Add Pin", () =>
         {
             string kind = kindCombo.SelectedItem as string ?? "CopySnippet";
@@ -896,6 +1268,7 @@ internal static class DeskSpaceAutomationProV380
         removePinBtn.Margin = new Thickness(0, 0, 8, 4);
 
         btns.Children.Add(addPinBtn);
+        btns.Children.Add(browsePinBtn);
         btns.Children.Add(runPinBtn);
         btns.Children.Add(removePinBtn);
 
@@ -906,7 +1279,11 @@ internal static class DeskSpaceAutomationProV380
         stack.Children.Add(status);
 
         RefreshPins();
-        tab.Content = DeskSpaceFluentBackdropV380.CreateCard(stack, p);
+        tab.Content = new ScrollViewer
+        {
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            Content = DeskSpaceFluentBackdropV380.CreateCard(stack, p)
+        };
         return tab;
     }
 

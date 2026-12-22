@@ -140,6 +140,8 @@ internal static class DeskSpaceDonutThemeV380
             alpha = (byte)(active || isAction ? 238 : 230);
 
         Brush fillBrush;
+        Color auroraStart = fillColor;
+        Color auroraEnd = fillColor;
         if (aurora)
         {
             Color gStart = isAction
@@ -152,6 +154,8 @@ internal static class DeskSpaceDonutThemeV380
                 : active
                     ? secondaryCompanion
                     : Mix(gStart, secondaryCompanion, effectiveDark ? 0.38 : 0.30);
+            auroraStart = gStart;
+            auroraEnd = gEnd;
             fillBrush = new LinearGradientBrush(WithAlpha(gStart, alpha), WithAlpha(gEnd, alpha), depth >= 2 ? 35 : 125);
         }
         else
@@ -230,10 +234,17 @@ internal static class DeskSpaceDonutThemeV380
         }
 
         // Ensure crisp text contrast across every combination
+        Color effectiveBackdrop = effectiveDark ? Color.FromRgb(15, 23, 42) : Color.FromRgb(248, 250, 252);
+        Color effectiveFillMid = aurora ? Mix(auroraStart, auroraEnd, 0.5) : fillColor;
+        if (alpha < 255)
+            effectiveFillMid = Mix(effectiveBackdrop, effectiveFillMid, alpha / 255.0);
+
         Color textColor;
         if (isAction)
         {
-            textColor = wire && !effectiveDark ? Color.FromRgb(15, 23, 42) : DeskSpaceDesignV283.OnAccent(accent);
+            textColor = wire && effectiveDark
+                ? Color.FromRgb(248, 250, 252)
+                : DeskSpaceDesignV283.OnAccent(effectiveFillMid, highContrast);
         }
         else if (wire)
         {
@@ -241,11 +252,13 @@ internal static class DeskSpaceDonutThemeV380
         }
         else if (active)
         {
-            textColor = effectiveDark || aurora ? Colors.White : Color.FromRgb(15, 23, 42);
+            textColor = DeskSpaceDesignV283.OnAccent(effectiveFillMid, highContrast);
         }
         else
         {
-            textColor = effectiveDark ? Color.FromRgb(241, 245, 249) : Color.FromRgb(24, 34, 58);
+            textColor = aurora
+                ? DeskSpaceDesignV283.OnAccent(effectiveFillMid, highContrast)
+                : (effectiveDark ? Color.FromRgb(241, 245, 249) : Color.FromRgb(24, 34, 58));
         }
 
         return new DonutWedgeVisualV380(

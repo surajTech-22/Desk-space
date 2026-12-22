@@ -253,6 +253,19 @@ internal static class DeskSpaceDesignV283
         text.MinHeight=Math.Max(36,text.MinHeight);
     }
 
+    internal static void PasswordInput(PasswordBox box,Palette? palette=null)
+    {
+        var p=palette??Current;
+        box.Background=Solid(InputBg(p));
+        box.Foreground=Solid(p.Text);
+        box.BorderBrush=Solid(p.Border);
+        box.BorderThickness=new Thickness(1);
+        box.Padding=new Thickness(11,9,11,9);
+        box.CaretBrush=Solid(AccentText(p));
+        box.SelectionBrush=Solid(p.AccentSoft);
+        box.MinHeight=Math.Max(36,box.MinHeight);
+    }
+
     internal static void Selection(ListBox list,Palette? palette=null)
     {
         var p=palette??Current;

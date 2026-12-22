@@ -20,6 +20,66 @@ internal static class DeskSpaceModernHubV380
     private static DeskSpaceGlobalHotkeysV380? _activeHotkeys;
     private static Window? _hotkeyOwner;
     private static Func<Workspace>? _latestWorkspaceProvider;
+    private static Action? _latestSaveWorkspace;
+    private static Action? _latestRefreshDashboard;
+
+    internal static Workspace GetLiveWorkspace()
+    {
+        try
+        {
+            return _latestWorkspaceProvider?.Invoke() ?? new WorkspaceStore().Load();
+        }
+        catch
+        {
+            return new Workspace();
+        }
+    }
+
+    internal static void PersistWorkspaceAndRefresh(Workspace ws)
+    {
+        if (ws == null)
+            return;
+
+        try
+        {
+            var mainLive = _latestWorkspaceProvider?.Invoke();
+            if (ReferenceEquals(mainLive, ws) && _latestSaveWorkspace != null)
+            {
+                _latestSaveWorkspace();
+            }
+            else
+            {
+                new WorkspaceStore().Save(ws);
+                if (mainLive != null && !ReferenceEquals(mainLive, ws))
+                {
+                    var existingIds = mainLive.DataTabs.Select(t => t.Id).ToHashSet();
+                    foreach (var tab in ws.DataTabs)
+                    {
+                        if (!existingIds.Contains(tab.Id))
+                            mainLive.DataTabs.Add(tab);
+                    }
+                    _latestSaveWorkspace?.Invoke();
+                }
+            }
+        }
+        catch
+        {
+        }
+
+        try
+        {
+            Application.Current?.Dispatcher.BeginInvoke(new Action(() =>
+            {
+                var main = Application.Current?.Windows.OfType<MainWindow>().FirstOrDefault(w => w.IsLoaded);
+                if (main != null && main.FindName("DataTabList") is ListBox dtList)
+                    dtList.Items.Refresh();
+                _latestRefreshDashboard?.Invoke();
+            }));
+        }
+        catch
+        {
+        }
+    }
 
     internal static void EnsureInitialized(Func<Workspace>? workspaceProvider = null)
     {
@@ -58,13 +118,13 @@ internal static class DeskSpaceModernHubV380
                 "Privacy", "", owner => DeskSpaceVaultProV380.Show(owner)),
             new PaletteCommandV380("v380.desktouchhub", "DeskTouch Ecosystem Hub & OTP Grabber",
                 "Drop files to phone/PC, extract OTPs, notifications & camera OCR to DataTab",
-                "Devices", "", owner => DeskSpaceDeskTouchEcosystemV380.ShowHub(owner, ws, null)),
+                "Devices", "", owner => { var w = ws(); DeskSpaceDeskTouchEcosystemV380.ShowHub(owner, () => w, () => PersistWorkspaceAndRefresh(w)); }),
             new PaletteCommandV380("v380.snippets", "Dynamic Snippet Expander",
                 "Expand templates with {{date}}, {{clipboard}}, {{prompt:Field}} variables",
                 "Workspace", "", owner => DeskSpaceNotesSnippetsV380.ShowSnippetLauncher(owner, ws)),
             new PaletteCommandV380("v380.excelpro", "Excel & Accounting Pro Studio",
                 "Pre-paste diff, rollback history, GSTIN Luhn-36 & PAN validator, Tally/Winman prep",
-                "Excel", "", owner => DeskSpaceExcelProV380.ShowStudio(owner, ws, null)),
+                "Excel", "", owner => { var w = ws(); DeskSpaceExcelProV380.ShowStudio(owner, () => w, () => PersistWorkspaceAndRefresh(w)); }),
             new PaletteCommandV380("v380.windowpower", "Window Power · Auto-Layouts & Snap Zones",
                 "Monitor topology layout switcher, Snap Zones & Always-on-Top window pin",
                 "Windows", "Ctrl+Alt+Z", owner => DeskSpaceWindowPowerV380.ShowStudio(owner)),
@@ -95,7 +155,7 @@ internal static class DeskSpaceModernHubV380
             ("Pinned App Files", "Browse all system files & Tally companies for pinned apps (Recent first)",
                 owner => ShowPinnedAppsSelector(owner)),
             ("Excel & GST Pro", "GSTIN/PAN validator, accounting normalizer & paste rollback history",
-                owner => DeskSpaceExcelProV380.ShowStudio(owner, ws, null)),
+                owner => { var w = ws(); DeskSpaceExcelProV380.ShowStudio(owner, () => w, () => PersistWorkspaceAndRefresh(w)); }),
             ("File Toolkit & QR", "Offline QR generator, EXIF stripper, SHA-256, PDF export & ZIP",
                 owner => DeskSpaceFileToolkitV380.Show(owner)),
             ("Window Power", "Snap Zones, Always-on-Top pin & monitor topology auto-layouts",
@@ -114,6 +174,8 @@ internal static class DeskSpaceModernHubV380
         Action refreshDashboard)
     {
         if (window == null) return;
+        _latestSaveWorkspace = saveWorkspace;
+        _latestRefreshDashboard = refreshDashboard;
         EnsureInitialized(getWorkspace);
         DeskSpaceFluentBackdropV380.ApplyRuntimeThemeToMainWindow(window);
         DeskSpaceBentoDashboardV380.AttachToHomeTab(window, getWorkspace, saveWorkspace, refreshDashboard);
@@ -121,6 +183,7 @@ internal static class DeskSpaceModernHubV380
         DeskSpaceNotesSnippetsV380.EnhanceMainWindowNotesAndSnippets(window, getWorkspace, saveWorkspace);
         MonitorTopologyV380.InitializeWatcher(window.Dispatcher);
         DeskSpaceRichClipboardV380.EnsureStartedOnUi(window);
+        DeskSpaceAutomationProV380.EnsureTriggersStarted(window.Dispatcher);
         TryAttachGlobalHotkeys(window, getWorkspace);
     }
 
@@ -137,17 +200,14 @@ internal static class DeskSpaceModernHubV380
     internal static void AttachWidgetHost(WidgetShellWindow widget, Forms.ContextMenuStrip menu)
     {
         if (widget == null) return;
-        Func<Workspace> ws = () =>
-        {
-            try { return new WorkspaceStore().Load(); }
-            catch { return new Workspace(); }
-        };
+        Func<Workspace> ws = GetLiveWorkspace;
         EnsureInitialized(ws);
 
         if (!DeskSpaceMultiMonitorV151.IsSatellite(widget))
         {
             DeskSpaceRichClipboardV380.EnsureStartedOnUi(widget);
             MonitorTopologyV380.InitializeWatcher(widget.Dispatcher);
+            DeskSpaceAutomationProV380.EnsureTriggersStarted(widget.Dispatcher);
             TryAttachGlobalHotkeys(widget, ws);
         }
 
@@ -167,7 +227,7 @@ internal static class DeskSpaceModernHubV380
             _activeHotkeys = new DeskSpaceGlobalHotkeysV380(
                 owner,
                 openCommandBar: fgProc => DeskSpaceCommandBarV380.Show(owner, ws, toggleIfOpen: true, triggerForegroundProcess: fgProc),
-                startSnip: () => DeskSpaceScreenToolsV380.StartRegionSnip(owner, ws, null),
+                startSnip: () => { var w = ws(); DeskSpaceScreenToolsV380.StartRegionSnip(owner, () => w, () => PersistWorkspaceAndRefresh(w)); },
                 toggleTopmost: () => DeskSpaceWindowPowerV380.ToggleForegroundTopmost(out _, out _, out _),
                 showSnapZones: () => DeskSpaceSnapZonesV380.ShowSnapPickerForForeground());
 
@@ -257,7 +317,7 @@ internal static class DeskSpaceModernHubV380
         modernMenu.DropDownItems.Add("Rich Clipboard History...", null,
             (_, _) => owner.Dispatcher.Invoke(() => DeskSpaceRichClipboardV380.Show(owner)));
         modernMenu.DropDownItems.Add("Screen Snip & Table OCR (Ctrl+Alt+E)", null,
-            (_, _) => owner.Dispatcher.Invoke(() => DeskSpaceScreenToolsV380.StartRegionSnip(owner, ws, null)));
+            (_, _) => owner.Dispatcher.Invoke(() => { var w = ws(); DeskSpaceScreenToolsV380.StartRegionSnip(owner, () => w, () => PersistWorkspaceAndRefresh(w)); }));
         modernMenu.DropDownItems.Add("Screen Eyedropper...", null,
             (_, _) => owner.Dispatcher.Invoke(() => DeskSpaceScreenToolsV380.StartEyedropper(owner)));
         modernMenu.DropDownItems.Add("Focus Ring Pomodoro Studio...", null,
@@ -266,12 +326,12 @@ internal static class DeskSpaceModernHubV380
         modernMenu.DropDownItems.Add("Vault Pro (Hello + TOTP + Backup)...", null,
             (_, _) => owner.Dispatcher.Invoke(() => DeskSpaceVaultProV380.Show(owner)));
         modernMenu.DropDownItems.Add("DeskTouch Ecosystem Hub & OTP...", null,
-            (_, _) => owner.Dispatcher.Invoke(() => DeskSpaceDeskTouchEcosystemV380.ShowHub(owner, ws, null)));
+            (_, _) => owner.Dispatcher.Invoke(() => { var w = ws(); DeskSpaceDeskTouchEcosystemV380.ShowHub(owner, () => w, () => PersistWorkspaceAndRefresh(w)); }));
         modernMenu.DropDownItems.Add("Dynamic Snippet Expander...", null,
             (_, _) => owner.Dispatcher.Invoke(() => DeskSpaceNotesSnippetsV380.ShowSnippetLauncher(owner, ws)));
         modernMenu.DropDownItems.Add(new Forms.ToolStripSeparator());
         modernMenu.DropDownItems.Add("Excel & Accounting Pro (GSTIN / Rollback)...", null,
-            (_, _) => owner.Dispatcher.Invoke(() => DeskSpaceExcelProV380.ShowStudio(owner, ws, null)));
+            (_, _) => owner.Dispatcher.Invoke(() => { var w = ws(); DeskSpaceExcelProV380.ShowStudio(owner, () => w, () => PersistWorkspaceAndRefresh(w)); }));
         modernMenu.DropDownItems.Add("File Toolkit (QR, EXIF, SHA-256, PDF, ZIP)...", null,
             (_, _) => owner.Dispatcher.Invoke(() => DeskSpaceFileToolkitV380.Show(owner)));
         modernMenu.DropDownItems.Add("Window Power (Snap Zones & Auto-Layouts)...", null,
@@ -311,7 +371,7 @@ internal static class DeskSpaceModernHubV380
             () => DeskSpaceRichClipboardV380.Show(owner));
         addButton("Screen Snip, Table OCR & Eyedropper",
             "Capture region -> copy OCR text, extract tables to Excel, pin floating screenshot, or sample pixel color.",
-            () => DeskSpaceScreenToolsV380.StartRegionSnip(owner, ws, null));
+            () => { var w = ws(); DeskSpaceScreenToolsV380.StartRegionSnip(owner, () => w, () => PersistWorkspaceAndRefresh(w)); });
         addButton("Focus Ring Pomodoro Studio",
             "Deep-work focus countdown rendered right around the floating DeskSpace donut.",
             () => DeskSpaceFocusRingV380.ShowStudio(owner));
@@ -320,13 +380,13 @@ internal static class DeskSpaceModernHubV380
             () => DeskSpaceVaultProV380.Show(owner));
         addButton("DeskTouch Ecosystem Hub & Smart OTP",
             "Switch devices, drop files, grab SMS OTP codes, and import scanned phone tables directly into Data Tabs.",
-            () => DeskSpaceDeskTouchEcosystemV380.ShowHub(owner, ws, null));
+            () => { var w = ws(); DeskSpaceDeskTouchEcosystemV380.ShowHub(owner, () => w, () => PersistWorkspaceAndRefresh(w)); });
         addButton("Dynamic Snippet Expander",
             "Expand snippets with {{date}}, {{clipboard}}, {{uuid}} & interactive {{prompt:Name}} fields.",
             () => DeskSpaceNotesSnippetsV380.ShowSnippetLauncher(owner, ws));
         addButton("Excel & Accounting Pro Studio",
             "Normalize Indian numbers/dates, verify GSTIN Luhn-36 checksums & PANs, find duplicate invoices, and roll back pastes.",
-            () => DeskSpaceExcelProV380.ShowStudio(owner, ws, null));
+            () => { var w = ws(); DeskSpaceExcelProV380.ShowStudio(owner, () => w, () => PersistWorkspaceAndRefresh(w)); });
         addButton("File Toolkit (QR, EXIF, SHA-256, PDF & ZIP)",
             "Offline QR codes, strip image EXIF tags, verify SHA-256 hashes, export PDF pages to PNG & bundle ZIPs.",
             () => DeskSpaceFileToolkitV380.Show(owner));
@@ -351,13 +411,13 @@ internal static class DeskSpaceModernHubV380
             case "v380_information": DeskSpaceInformationTabV380.SelectOrOpen(owner); break;
             case "v380_pinnedfiles": ShowPinnedAppsSelector(owner); break;
             case "v380_clipboard": DeskSpaceRichClipboardV380.Show(owner); break;
-            case "v380_snip": DeskSpaceScreenToolsV380.StartRegionSnip(owner, ws, null); break;
+            case "v380_snip": { var w = ws(); DeskSpaceScreenToolsV380.StartRegionSnip(owner, () => w, () => PersistWorkspaceAndRefresh(w)); } break;
             case "v380_eyedropper": DeskSpaceScreenToolsV380.StartEyedropper(owner); break;
             case "v380_focus": DeskSpaceFocusRingV380.ShowStudio(owner); break;
             case "v380_vaultpro": DeskSpaceVaultProV380.Show(owner); break;
-            case "v380_desktouch": DeskSpaceDeskTouchEcosystemV380.ShowHub(owner, ws, null); break;
+            case "v380_desktouch": { var w = ws(); DeskSpaceDeskTouchEcosystemV380.ShowHub(owner, () => w, () => PersistWorkspaceAndRefresh(w)); } break;
             case "v380_snippets": DeskSpaceNotesSnippetsV380.ShowSnippetLauncher(owner, ws); break;
-            case "v380_excelpro": DeskSpaceExcelProV380.ShowStudio(owner, ws, null); break;
+            case "v380_excelpro": { var w = ws(); DeskSpaceExcelProV380.ShowStudio(owner, () => w, () => PersistWorkspaceAndRefresh(w)); } break;
             case "v380_filetoolkit": DeskSpaceFileToolkitV380.Show(owner); break;
             case "v380_windowpower": DeskSpaceWindowPowerV380.ShowStudio(owner); break;
             case "v380_snapzones": DeskSpaceSnapZonesV380.ShowSnapPickerForForeground(); break;

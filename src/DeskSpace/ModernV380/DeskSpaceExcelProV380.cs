@@ -612,26 +612,47 @@ internal static class DeskSpaceExcelProV380
             ItemContainerStyle = BuildTabItemStyle(p)
         };
 
-        tabs.Items.Add(BuildAccountingPrepTab(p, getWorkspace, saveWorkspace));
+        Action? reloadRollback = null;
+        tabs.Items.Add(BuildAccountingPrepTab(p, getWorkspace, saveWorkspace, () => reloadRollback?.Invoke()));
         tabs.Items.Add(BuildGstinCheckerTab(p));
-        tabs.Items.Add(BuildRollbackHistoryTab(p));
+        var rollbackTab = BuildRollbackHistoryTab(p, out reloadRollback);
+        tabs.Items.Add(rollbackTab);
+        tabs.SelectionChanged += (_, _) =>
+        {
+            if (ReferenceEquals(tabs.SelectedItem, rollbackTab))
+                reloadRollback?.Invoke();
+        };
 
         win.Content = tabs;
         win.Show();
         win.Activate();
     }
 
+    private static string ExcelColumnLetters(int oneBasedCol)
+    {
+        var sb = new StringBuilder();
+        int n = Math.Max(1, oneBasedCol);
+        while (n > 0)
+        {
+            n--;
+            sb.Insert(0, (char)('A' + (n % 26)));
+            n /= 26;
+        }
+        return sb.ToString();
+    }
+
     private static TabItem BuildAccountingPrepTab(
         DeskSpaceDesignV283.Palette p,
         Func<Workspace>? getWorkspace,
-        Action? saveWorkspace)
+        Action? saveWorkspace,
+        Action? onRollbackRecorded)
     {
         var tab = new TabItem { Header = "Accounting & GSTIN Prep" };
         var root = new DockPanel { Margin = new Thickness(10) };
 
         var status = new TextBlock
         {
-            Text = "Paste TSV/CSV or load a saved DataTab, then normalize Indian numbers, dates, GSTINs/PANs, or find duplicate invoices.",
+            Text = "Paste TSV/CSV or load a saved DataTab, then normalize Indian numbers (all columns), dates, GSTINs/PANs, or duplicates (Target col).",
             FontSize = 12,
             Foreground = DeskSpaceDesignV283.Solid(p.Muted),
             TextWrapping = TextWrapping.Wrap,
@@ -643,7 +664,7 @@ internal static class DeskSpaceExcelProV380
         // Top controls
         var topPanel = new StackPanel();
         var dataTabCombo = new WpfComboBox { MinWidth = 220, Margin = new Thickness(0, 0, 8, 0) };
-        var colBox = new WpfTextBox { Width = 60, Text = "1", VerticalContentAlignment = VerticalAlignment.Center };
+        var colBox = new WpfTextBox { Width = 60, Text = "1", VerticalContentAlignment = VerticalAlignment.Center, ToolTip = "1-based column number for Date, GSTIN/PAN, and Duplicate checks" };
         DeskSpaceDesignV283.Input(colBox, p);
         var hasHeaderCheck = new WpfCheckBox
         {
@@ -666,6 +687,7 @@ internal static class DeskSpaceExcelProV380
             FontSize = 12
         };
         DeskSpaceDesignV283.Input(inputBox, p);
+        DeskSpaceFluentBackdropV380.AttachPlaceholder(inputBox, "Paste TSV or CSV rows here, or select a DataTab above and click Load DataTab…");
 
         var reportBox = new WpfTextBox
         {
@@ -692,8 +714,11 @@ internal static class DeskSpaceExcelProV380
             {
                 var ws = ResolveWorkspace();
                 dataTabCombo.ItemsSource = ws.DataTabs;
+                dataTabCombo.IsEnabled = ws.DataTabs.Count > 0;
                 if (ws.DataTabs.Count > 0 && dataTabCombo.SelectedIndex < 0)
                     dataTabCombo.SelectedIndex = 0;
+                else if (ws.DataTabs.Count == 0)
+                    status.Text = "No saved DataTabs yet — paste TSV/CSV below or use 'Save to DataTab'.";
             }
             catch (Exception ex)
             {
@@ -703,13 +728,30 @@ internal static class DeskSpaceExcelProV380
 
         RefreshTabsCombo();
 
-        int SelectedColZeroBased() => int.TryParse(colBox.Text.Trim(), out int oneBased) && oneBased >= 1 ? oneBased - 1 : 0;
+        bool TryGetSelectedColZeroBased(out int zeroBased)
+        {
+            if (int.TryParse(colBox.Text.Trim(), out int oneBased) && oneBased >= 1 && oneBased <= 1024)
+            {
+                zeroBased = oneBased - 1;
+                return true;
+            }
+            zeroBased = 0;
+            status.Text = "Target col must be a whole number >= 1.";
+            return false;
+        }
 
         List<List<string>> ParseGrid() => ParseTsvOrCsv(inputBox.Text);
 
         void WriteGrid(List<List<string>> grid) => inputBox.Text = MatrixCodec.Serialize(grid);
 
         var row1 = new WrapPanel { Orientation = WpfOrientation.Horizontal, Margin = new Thickness(0, 0, 0, 8) };
+        row1.Children.Add(new TextBlock
+        {
+            Text = "DataTab:",
+            Foreground = DeskSpaceDesignV283.Solid(p.Text),
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(0, 0, 6, 0)
+        });
         row1.Children.Add(dataTabCombo);
         var loadTabBtn = DeskSpaceFluentBackdropV380.CreatePillButton("Load DataTab", () =>
         {
@@ -717,6 +759,10 @@ internal static class DeskSpaceExcelProV380
             {
                 inputBox.Text = MatrixCodec.Serialize(dt.Cells);
                 status.Text = $"Loaded '{dt.Name}' ({dt.Cells.Count} rows).";
+            }
+            else
+            {
+                status.Text = "Select a saved DataTab first (or paste TSV/CSV directly below).";
             }
         }, false, "Load selected DataTab into the grid");
         loadTabBtn.Margin = new Thickness(0, 0, 8, 0);
@@ -741,7 +787,7 @@ internal static class DeskSpaceExcelProV380
             row2.Children.Add(b);
         }
 
-        AddActionBtn("Normalize Indian Numbers", () =>
+        AddActionBtn("Normalize Indian Numbers (All Cols)", () =>
         {
             var grid = ParseGrid();
             int start = hasHeaderCheck.IsChecked == true ? 1 : 0;
@@ -759,14 +805,14 @@ internal static class DeskSpaceExcelProV380
                 }
             }
             WriteGrid(grid);
-            status.Text = $"Normalized {changed} currency/numeric cell(s).";
-        }, true, "Convert ₹/Rs./(parentheses)/Dr/Cr into plain signed numbers");
+            status.Text = $"Normalized {changed} currency/numeric cell(s) across all columns.";
+        }, true, "Convert ₹/Rs./(parentheses)/Dr/Cr across ALL columns into plain signed numbers");
 
         AddActionBtn("Normalize Dates (dd/MM/yyyy)", () =>
         {
+            if (!TryGetSelectedColZeroBased(out int col)) return;
             var grid = ParseGrid();
             int start = hasHeaderCheck.IsChecked == true ? 1 : 0;
-            int col = SelectedColZeroBased();
             int changed = 0;
             for (int r = start; r < grid.Count; r++)
             {
@@ -782,13 +828,13 @@ internal static class DeskSpaceExcelProV380
             }
             WriteGrid(grid);
             status.Text = $"Normalized {changed} date cell(s) in column {col + 1} to dd/MM/yyyy.";
-        });
+        }, false, "Normalize dates in Target col only to dd/MM/yyyy");
 
         AddActionBtn("Validate GSTIN / PAN Column", () =>
         {
+            if (!TryGetSelectedColZeroBased(out int col)) return;
             var grid = ParseGrid();
             int start = hasHeaderCheck.IsChecked == true ? 1 : 0;
-            int col = SelectedColZeroBased();
             var sb = new StringBuilder();
             int valid = 0, invalid = 0;
             for (int r = start; r < grid.Count; r++)
@@ -827,12 +873,12 @@ internal static class DeskSpaceExcelProV380
                 ? $"All {valid} GSTIN/PAN entries in column {col + 1} passed validation."
                 : sb.ToString();
             status.Text = $"Column {col + 1}: {valid} valid, {invalid} invalid.";
-        });
+        }, false, "Validate GSTINs and PANs in Target col");
 
         AddActionBtn("Find Duplicate Invoices", () =>
         {
+            if (!TryGetSelectedColZeroBased(out int col)) return;
             var grid = ParseGrid();
-            int col = SelectedColZeroBased();
             var dupes = AccountingNormalizerV380.FindDuplicateInvoices(
                 grid.Select(r => (IReadOnlyList<string>)r).ToList(),
                 col,
@@ -848,7 +894,72 @@ internal static class DeskSpaceExcelProV380
                     dupes.Select(d => $"{d.InvoiceNo}  →  Rows: {string.Join(", ", d.RowNumbers)}"));
             }
             status.Text = $"Found {dupes.Count} duplicate invoice number(s) in column {col + 1}.";
-        });
+        }, false, "Find repeated invoice numbers in Target col");
+
+        AddActionBtn("Preview Diff & Record", () =>
+        {
+            var newGrid = ParseGrid();
+            if (newGrid.Count == 0)
+            {
+                status.Text = "Enter or load grid data first to preview diff.";
+                return;
+            }
+            var selectedTab = dataTabCombo.SelectedItem as DataTab;
+            var oldGrid = selectedTab?.Cells ?? new List<List<string>>();
+            int maxRows = Math.Max(oldGrid.Count, newGrid.Count);
+            var proposal = new DeskSpaceExcelProposalV16
+            {
+                StartRow = 1,
+                StartColumn = 1,
+                WorkbookFullName = "DeskSpace_Workspace.xlsx",
+                SheetName = selectedTab?.Name ?? "New Sheet",
+                Reason = selectedTab != null
+                    ? $"Compare current grid against DataTab '{selectedTab.Name}'."
+                    : "Preview new grid rows and save rollback snapshot."
+            };
+            for (int r = 0; r < maxRows; r++)
+            {
+                int oldCols = r < oldGrid.Count ? oldGrid[r].Count : 0;
+                int newCols = r < newGrid.Count ? newGrid[r].Count : 0;
+                int maxCols = Math.Max(oldCols, newCols);
+                for (int c = 0; c < maxCols; c++)
+                {
+                    string prevVal = c < oldCols ? oldGrid[r][c] : "";
+                    string nextVal = c < newCols ? newGrid[r][c] : "";
+                    bool changed = !string.Equals(prevVal, nextVal, StringComparison.Ordinal);
+                    proposal.Changes.Add(new DeskSpaceExcelChangeV16
+                    {
+                        Row = r + 1,
+                        Column = c + 1,
+                        CellAddress = $"{ExcelColumnLetters(c + 1)}{r + 1}",
+                        Previous = prevVal,
+                        PreviousRaw = prevVal,
+                        NewValue = nextVal,
+                        Decision = changed ? "Ready" : "Unchanged"
+                    });
+                }
+            }
+            ShowPrePasteDiff(Window.GetWindow(tab), proposal, () =>
+            {
+                var ws = ResolveWorkspace();
+                if (selectedTab != null)
+                {
+                    selectedTab.Cells = newGrid;
+                }
+                else
+                {
+                    ws.DataTabs.Add(new DataTab { Name = $"Accounting Prep {DateTime.Now:HH:mm}", Cells = newGrid });
+                }
+                if (saveWorkspace != null)
+                    saveWorkspace();
+                else
+                    DeskSpaceModernHubV380.PersistWorkspaceAndRefresh(ws);
+                RefreshTabsCombo();
+                onRollbackRecorded?.Invoke();
+                status.Text = "Applied grid changes and recorded rollback snapshot.";
+                return Task.CompletedTask;
+            });
+        }, false, "Compare current grid with selected DataTab, apply, and record in Rollback History");
 
         AddActionBtn("Copy Clean TSV", () =>
         {
@@ -866,8 +977,7 @@ internal static class DeskSpaceExcelProV380
                 status.Text = "Nothing to save.";
                 return;
             }
-            var store = new WorkspaceStore();
-            var ws = getWorkspace != null ? getWorkspace() : store.Load();
+            var ws = ResolveWorkspace();
             string tabName = dataTabCombo.SelectedItem is DataTab existing
                 ? existing.Name + " (Clean)"
                 : "Accounting Prep " + DateTime.Now.ToString("HH:mm");
@@ -875,7 +985,7 @@ internal static class DeskSpaceExcelProV380
             if (saveWorkspace != null)
                 saveWorkspace();
             else
-                store.Save(ws);
+                DeskSpaceModernHubV380.PersistWorkspaceAndRefresh(ws);
             RefreshTabsCombo();
             status.Text = $"Saved '{tabName}' to Workspace DataTabs.";
         });
@@ -909,6 +1019,7 @@ internal static class DeskSpaceExcelProV380
 
         var gstinBox = new WpfTextBox { FontSize = 15, Margin = new Thickness(0, 4, 0, 8) };
         DeskSpaceDesignV283.Input(gstinBox, p);
+        DeskSpaceFluentBackdropV380.AttachPlaceholder(gstinBox, "e.g. 27AAPFU0939F1ZV");
         var gstinResult = new TextBlock
         {
             Text = "Enter a 15-character Indian GSTIN to verify structure and Luhn mod-36 check digit.",
@@ -946,6 +1057,7 @@ internal static class DeskSpaceExcelProV380
 
         var panBox = new WpfTextBox { FontSize = 15, Margin = new Thickness(0, 4, 0, 8) };
         DeskSpaceDesignV283.Input(panBox, p);
+        DeskSpaceFluentBackdropV380.AttachPlaceholder(panBox, "e.g. ABCDE1234F");
         var panResult = new TextBlock
         {
             Text = "Enter a 10-character PAN (e.g. ABCDE1234F).",
@@ -982,17 +1094,18 @@ internal static class DeskSpaceExcelProV380
         cardInner.Children.Add(panResult);
 
         stack.Children.Add(DeskSpaceFluentBackdropV380.CreateCard(cardInner, p));
-        tab.Content = stack;
+        tab.Content = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Content = stack };
         return tab;
     }
 
-    private static TabItem BuildRollbackHistoryTab(DeskSpaceDesignV283.Palette p)
+    private static TabItem BuildRollbackHistoryTab(DeskSpaceDesignV283.Palette p, out Action reloadAction)
     {
         var tab = new TabItem { Header = "Paste Rollback History" };
         var root = new DockPanel { Margin = new Thickness(12) };
 
         var list = new ListBox { Width = 280, Margin = new Thickness(0, 0, 12, 0) };
         DeskSpaceDesignV283.Selection(list, p);
+        ScrollViewer.SetHorizontalScrollBarVisibility(list, ScrollBarVisibility.Auto);
 
         var diffView = new WpfTextBox
         {
@@ -1068,6 +1181,7 @@ internal static class DeskSpaceExcelProV380
         root.Children.Add(DeskSpaceFluentBackdropV380.CreateCard(diffView, p));
 
         Reload();
+        reloadAction = Reload;
         tab.Content = root;
         return tab;
     }

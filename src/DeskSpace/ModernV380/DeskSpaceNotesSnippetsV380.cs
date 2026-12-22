@@ -792,22 +792,35 @@ internal static class DeskSpaceNotesSnippetsV380
         rootGrid.Tag = NotesEnhancedTag;
         var palette = DeskSpaceDesignV283.Current;
 
-        // 1. Search / #tag filter bar in left DockPanel (between top buttons and NotesList)
+        // 1. Search / #tag / color filter bar in left DockPanel (between top buttons and NotesList)
+        var filterRow = new DockPanel { Margin = new Thickness(0, 0, 0, 8) };
+        DockPanel.SetDock(filterRow, Dock.Top);
         var filterBox = new TextBox
         {
-            Margin = new Thickness(0, 0, 0, 8),
             MinHeight = 32,
-            ToolTip = "Filter notes by title, content, or #tag"
+            ToolTip = "Filter notes by title, content, #tag, or color tag"
         };
         DeskSpaceDesignV283.Input(filterBox, palette);
+        DeskSpaceFluentBackdropV380.AttachPlaceholder(filterBox, "Filter notes by title, content, #tag, or color…");
         AutomationProperties.SetName(filterBox, "Filter notes and tags");
-        DockPanel.SetDock(filterBox, Dock.Top);
+        var clearFilterBtn = DeskSpaceFluentBackdropV380.CreatePillButton("×", () =>
+        {
+            filterBox.Clear();
+            filterBox.Focus();
+        }, primary: false, "Clear notes filter");
+        clearFilterBtn.MinWidth = 30;
+        clearFilterBtn.MinHeight = 28;
+        clearFilterBtn.Padding = new Thickness(8, 2, 8, 2);
+        clearFilterBtn.Margin = new Thickness(6, 0, 0, 0);
+        DockPanel.SetDock(clearFilterBtn, Dock.Right);
+        filterRow.Children.Add(clearFilterBtn);
+        filterRow.Children.Add(filterBox);
 
         int notesListIdx = leftDock.Children.IndexOf(notesList);
         if (notesListIdx >= 0)
-            leftDock.Children.Insert(notesListIdx, filterBox);
+            leftDock.Children.Insert(notesListIdx, filterRow);
         else
-            leftDock.Children.Add(filterBox);
+            leftDock.Children.Add(filterRow);
 
         var notesMeta = NoteMetaStoreV380.Load();
 
@@ -820,13 +833,23 @@ internal static class DeskSpaceNotesSnippetsV380
             {
                 if (obj is not NoteItem n) return false;
                 if (string.IsNullOrEmpty(q)) return true;
+                if (q.StartsWith("color:", StringComparison.OrdinalIgnoreCase) && q.Length > 6)
+                {
+                    string wantColor = q[6..].Trim();
+                    return notesMeta.TryGetValue(n.Id, out var cm)
+                        && string.Equals(cm.ColorTag, wantColor, StringComparison.OrdinalIgnoreCase);
+                }
                 if (q.StartsWith('#') && q.Length > 1)
                 {
                     string targetTag = q[1..];
                     return MarkdownNoteEngineV380.ExtractTags(n.Content)
                         .Any(t => string.Equals(t, targetTag, StringComparison.OrdinalIgnoreCase));
                 }
-                return (n.Title?.Contains(q, StringComparison.OrdinalIgnoreCase) ?? false)
+                bool colorMatch = notesMeta.TryGetValue(n.Id, out var nm)
+                    && !string.IsNullOrWhiteSpace(nm.ColorTag)
+                    && nm.ColorTag.Contains(q, StringComparison.OrdinalIgnoreCase);
+                return colorMatch
+                    || (n.Title?.Contains(q, StringComparison.OrdinalIgnoreCase) ?? false)
                     || (n.Content?.Contains(q, StringComparison.OrdinalIgnoreCase) ?? false);
             };
             if (view is ListCollectionView lcv)
@@ -911,14 +934,28 @@ internal static class DeskSpaceNotesSnippetsV380
                 currentPalette);
         }
 
+        var colorTagButtons = new Dictionary<string, (Button Btn, Color? DotColor)>(StringComparer.OrdinalIgnoreCase);
+
         void UpdateEditorChrome()
         {
+            var curP = DeskSpaceDesignV283.Current;
             var note = notesList.SelectedItem as NoteItem;
             bool pinned = note != null && notesMeta.TryGetValue(note.Id, out var m) && m.Pinned;
+            string activeColor = note != null && notesMeta.TryGetValue(note.Id, out var cm) ? (cm.ColorTag ?? "") : "";
             if (pinBtn != null)
             {
                 pinBtn.Content = pinned ? "★ Pinned" : "☆ Pin Note";
                 pinBtn.IsEnabled = note != null;
+            }
+            foreach (var kv in colorTagButtons)
+            {
+                bool isSel = note != null && string.Equals(activeColor, kv.Key, StringComparison.OrdinalIgnoreCase);
+                kv.Value.Btn.IsEnabled = note != null;
+                kv.Value.Btn.BorderBrush = DeskSpaceDesignV283.Solid(
+                    isSel ? (kv.Value.DotColor ?? curP.Accent) : curP.Border);
+                kv.Value.Btn.Background = DeskSpaceDesignV283.Solid(
+                    isSel ? curP.AccentSoft : DeskSpaceDesignV283.SecondaryButtonBg(curP));
+                kv.Value.Btn.FontWeight = isSel ? FontWeights.SemiBold : FontWeights.Normal;
             }
 
             var (words, chars) = MarkdownNoteEngineV380.WordStats(noteContent.Text);
@@ -989,6 +1026,33 @@ internal static class DeskSpaceNotesSnippetsV380
         toolbar.Children.Add(previewBtn);
         toolbar.Children.Add(statsPill);
 
+        var colorPaletteChoices = new (string Key, string Label, Color? Tint)[]
+        {
+            ("", "None", null),
+            ("Blue", "Blue", Color.FromRgb(59, 130, 246)),
+            ("Amber", "Amber", Color.FromRgb(245, 158, 11)),
+            ("Rose", "Rose", Color.FromRgb(244, 63, 94)),
+            ("Green", "Green", Color.FromRgb(34, 197, 94))
+        };
+        foreach (var choice in colorPaletteChoices)
+        {
+            string capturedKey = choice.Key;
+            var tagBtn = DeskSpaceFluentBackdropV380.CreatePillButton(choice.Label, () =>
+            {
+                if (notesList.SelectedItem is not NoteItem note) return;
+                NoteMetaStoreV380.SetColorTag(note.Id, capturedKey);
+                notesMeta = NoteMetaStoreV380.Load();
+                ApplyNoteFilterAndSort();
+                UpdateEditorChrome();
+            }, primary: false, string.IsNullOrEmpty(capturedKey) ? "Clear note color tag" : $"Set note color tag: {choice.Label}");
+            tagBtn.Padding = new Thickness(8, 3, 8, 3);
+            tagBtn.MinHeight = 24;
+            tagBtn.FontSize = 11;
+            tagBtn.Margin = new Thickness(0, 0, 4, 4);
+            colorTagButtons[capturedKey] = (tagBtn, choice.Tint);
+            toolbar.Children.Add(tagBtn);
+        }
+
         topStack.Children.Add(toolbar);
         topStack.Children.Add(tagsWrap);
 
@@ -1011,7 +1075,32 @@ internal static class DeskSpaceNotesSnippetsV380
             UpdateEditorChrome();
             RefreshPreviewDocument();
         };
-        window.Closed += (_, _) => previewDebounce.Stop();
+
+        void OnNotesThemeChanged()
+        {
+            if (!window.Dispatcher.HasShutdownStarted)
+            {
+                window.Dispatcher.BeginInvoke(new Action(() =>
+                {
+                    var curP = DeskSpaceDesignV283.Current;
+                    DeskSpaceDesignV283.Input(filterBox, curP);
+                    statsPill.Background = DeskSpaceDesignV283.Solid(curP.Surface);
+                    statsPill.BorderBrush = DeskSpaceDesignV283.Solid(curP.Border);
+                    statsText.Foreground = DeskSpaceDesignV283.Solid(curP.Muted);
+                    previewCard.Background = DeskSpaceDesignV283.Solid(curP.Surface);
+                    previewCard.BorderBrush = DeskSpaceDesignV283.Solid(curP.Border);
+                    UpdateEditorChrome();
+                    RefreshPreviewDocument();
+                }));
+            }
+        }
+        DeskSpaceFluentBackdropV380.ThemeChanged += OnNotesThemeChanged;
+
+        window.Closed += (_, _) =>
+        {
+            previewDebounce.Stop();
+            DeskSpaceFluentBackdropV380.ThemeChanged -= OnNotesThemeChanged;
+        };
 
         ApplyNoteFilterAndSort();
         UpdateEditorChrome();
@@ -1058,8 +1147,11 @@ internal static class DeskSpaceNotesSnippetsV380
         {
             ("+ {{date}}", "{{date}}"),
             ("+ {{time}}", "{{time}}"),
+            ("+ {{datetime}}", "{{datetime}}"),
             ("+ {{clipboard}}", "{{clipboard}}"),
             ("+ {{uuid}}", "{{uuid}}"),
+            ("+ {{user}}", "{{user}}"),
+            ("+ {{machine}}", "{{machine}}"),
             ("+ {{prompt:Name}}", "{{prompt:Name}}")
         })
         {
@@ -1106,10 +1198,24 @@ internal static class DeskSpaceNotesSnippetsV380
         DockPanel.SetDock(topPanel, Dock.Top);
         topPanel.Children.Add(DeskSpaceFluentBackdropV380.CreateSectionHeader("Search Snippets (Enter to Expand & Copy)", palette));
 
+        var searchRow = new DockPanel();
         var searchBox = new TextBox { ToolTip = "Type to filter snippets by name or template body" };
         DeskSpaceDesignV283.Input(searchBox, palette);
+        DeskSpaceFluentBackdropV380.AttachPlaceholder(searchBox, "Search snippets by name or template…");
         AutomationProperties.SetName(searchBox, "Search snippets");
-        topPanel.Children.Add(searchBox);
+        var clearSearchBtn = DeskSpaceFluentBackdropV380.CreatePillButton("×", () =>
+        {
+            searchBox.Clear();
+            searchBox.Focus();
+        }, primary: false, "Clear snippet search");
+        clearSearchBtn.MinWidth = 30;
+        clearSearchBtn.MinHeight = 28;
+        clearSearchBtn.Padding = new Thickness(8, 2, 8, 2);
+        clearSearchBtn.Margin = new Thickness(6, 0, 0, 0);
+        DockPanel.SetDock(clearSearchBtn, Dock.Right);
+        searchRow.Children.Add(clearSearchBtn);
+        searchRow.Children.Add(searchBox);
+        topPanel.Children.Add(searchRow);
         root.Children.Add(topPanel);
 
         var footer = new DockPanel { Margin = new Thickness(0, 10, 0, 0) };
@@ -1132,16 +1238,34 @@ internal static class DeskSpaceNotesSnippetsV380
         {
             BorderThickness = new Thickness(0),
             Background = Brushes.Transparent,
-            Foreground = DeskSpaceDesignV283.Solid(palette.Text)
+            Foreground = DeskSpaceDesignV283.Solid(palette.Text),
+            HorizontalContentAlignment = HorizontalAlignment.Stretch
         };
+        ScrollViewer.SetHorizontalScrollBarVisibility(list, ScrollBarVisibility.Disabled);
+        var rowTemplate = new DataTemplate(typeof(SnippetLauncherRow));
+        var rowStackFactory = new FrameworkElementFactory(typeof(StackPanel));
+        rowStackFactory.SetValue(FrameworkElement.MarginProperty, new Thickness(2, 3, 2, 3));
+        var titleFactory = new FrameworkElementFactory(typeof(TextBlock));
+        titleFactory.SetBinding(TextBlock.TextProperty, new Binding(nameof(SnippetLauncherRow.HeaderText)));
+        titleFactory.SetValue(TextBlock.FontWeightProperty, FontWeights.SemiBold);
+        titleFactory.SetValue(TextBlock.TextTrimmingProperty, TextTrimming.CharacterEllipsis);
+        var previewFactory = new FrameworkElementFactory(typeof(TextBlock));
+        previewFactory.SetBinding(TextBlock.TextProperty, new Binding(nameof(SnippetLauncherRow.PreviewText)));
+        previewFactory.SetValue(TextBlock.FontSizeProperty, 11.5);
+        previewFactory.SetValue(TextBlock.OpacityProperty, 0.78);
+        previewFactory.SetValue(TextBlock.TextTrimmingProperty, TextTrimming.CharacterEllipsis);
+        rowStackFactory.AppendChild(titleFactory);
+        rowStackFactory.AppendChild(previewFactory);
+        rowTemplate.VisualTree = rowStackFactory;
+        list.ItemTemplate = rowTemplate;
+
         var listCard = DeskSpaceFluentBackdropV380.CreateCard(list, palette);
         listCard.Padding = new Thickness(8);
         root.Children.Add(listCard);
 
-        List<SnippetItem> allSnippets = (getWorkspace?.Invoke()?.Snippets ?? new List<SnippetItem>()).ToList();
-
         void RefreshList()
         {
+            var allSnippets = (getWorkspace?.Invoke()?.Snippets ?? new List<SnippetItem>()).ToList();
             string q = searchBox.Text.Trim();
             var filtered = allSnippets
                 .Where(s => string.IsNullOrEmpty(q)
@@ -1240,13 +1364,25 @@ internal static class DeskSpaceNotesSnippetsV380
 
     private sealed record SnippetLauncherRow(SnippetItem Item)
     {
-        public override string ToString()
+        public string HeaderText
         {
-            string flat = (Item.Text ?? "").Replace("\r", " ").Replace("\n", " ").Trim();
-            if (flat.Length > 72) flat = flat[..72] + "…";
-            var prompts = DynamicSnippetEngineV380.FindPrompts(Item.Text);
-            string badge = prompts.Count > 0 ? $"  [{prompts.Count} prompt(s)]" : "";
-            return $"{Item.Name}{badge}\n{flat}";
+            get
+            {
+                var prompts = DynamicSnippetEngineV380.FindPrompts(Item.Text);
+                string badge = prompts.Count > 0 ? $"  [{prompts.Count} prompt(s)]" : "";
+                return $"{Item.Name}{badge}";
+            }
         }
+
+        public string PreviewText
+        {
+            get
+            {
+                string flat = (Item.Text ?? "").Replace("\r", " ").Replace("\n", " ").Trim();
+                return flat.Length > 100 ? flat[..100] + "…" : flat;
+            }
+        }
+
+        public override string ToString() => $"{HeaderText}\n{PreviewText}";
     }
 }

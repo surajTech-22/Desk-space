@@ -488,6 +488,7 @@ internal static class DeskSpaceLocalAiV380
 
         var endpointBox = new WpfTextBox { Text = cfg.Endpoint, MinWidth = 280, Margin = new Thickness(0, 0, 8, 0) };
         DeskSpaceDesignV283.Input(endpointBox, p);
+        DeskSpaceFluentBackdropV380.AttachPlaceholder(endpointBox, "http://127.0.0.1:11434");
 
         var modelCombo = new WpfComboBox
         {
@@ -501,10 +502,10 @@ internal static class DeskSpaceLocalAiV380
         var apiKeyBox = new WpfPasswordBox
         {
             Width = 210,
-            Padding = new Thickness(8, 6, 8, 6),
             Margin = new Thickness(0, 0, 8, 0),
             ToolTip = "Optional API key (stored encrypted via Windows DPAPI)"
         };
+        DeskSpaceDesignV283.PasswordInput(apiKeyBox, p);
 
         var keyBadge = new TextBlock
         {
@@ -635,6 +636,7 @@ internal static class DeskSpaceLocalAiV380
             ToolTip = "Optional custom instruction or context"
         };
         DeskSpaceDesignV283.Input(instructionBox, p);
+        DeskSpaceFluentBackdropV380.AttachPlaceholder(instructionBox, "Optional custom instruction, tone, or Excel context…");
 
         var taskRow = new WrapPanel { Orientation = WpfOrientation.Horizontal, Margin = new Thickness(0, 0, 0, 8) };
         taskRow.Children.Add(new TextBlock { Text = "Task:", Foreground = DeskSpaceDesignV283.Solid(p.Muted), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 6, 0) });
@@ -652,6 +654,7 @@ internal static class DeskSpaceLocalAiV380
             Margin = new Thickness(0, 0, 0, 8)
         };
         DeskSpaceDesignV283.Input(inputBox, p);
+        DeskSpaceFluentBackdropV380.AttachPlaceholder(inputBox, "Paste text, notes, CSV table, filenames, or Excel task description here…");
 
         var outputBox = new WpfTextBox
         {
@@ -663,6 +666,7 @@ internal static class DeskSpaceLocalAiV380
             Margin = new Thickness(0, 6, 0, 8)
         };
         DeskSpaceDesignV283.Input(outputBox, p);
+        DeskSpaceFluentBackdropV380.AttachPlaceholder(outputBox, "AI output will appear here after you click Run Task.");
 
         CancellationTokenSource? runCts = null;
         System.Windows.Controls.Button? runBtn = null;
@@ -752,14 +756,22 @@ internal static class DeskSpaceLocalAiV380
         }, false, "Save output to Workspace Notes");
         saveNoteBtn.Margin = new Thickness(0, 0, 8, 4);
 
+        var clearInputBtn = DeskSpaceFluentBackdropV380.CreatePillButton("Clear Input", () =>
+        {
+            inputBox.Clear();
+            statusBar.Text = "Cleared input text.";
+        }, false, "Clear input text box");
+        clearInputBtn.Margin = new Thickness(0, 0, 8, 4);
+
         var actionRow = new WrapPanel { Orientation = WpfOrientation.Horizontal };
         actionRow.Children.Add(runBtn);
         actionRow.Children.Add(cancelBtn);
         actionRow.Children.Add(copyBtn);
         actionRow.Children.Add(saveNoteBtn);
+        actionRow.Children.Add(clearInputBtn);
 
         taskStack.Children.Add(taskRow);
-        taskStack.Children.Add(inputBox);
+        taskStack.Children.Add(DeskSpaceFluentBackdropV380.CreateLabeledField("Input Text / Data", inputBox, p, 8));
         taskStack.Children.Add(actionRow);
         taskStack.Children.Add(DeskSpaceFluentBackdropV380.CreateSectionHeader("Preview Output", p));
         taskStack.Children.Add(outputBox);

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Runtime.CompilerServices;
@@ -166,6 +167,7 @@ internal static class DeskSpaceFluentBackdropV380
             TextOptions.SetTextRenderingMode(window, TextRenderingMode.ClearType);
         }
 
+        ApplyControlResourceStyles(window, palette);
         TrackWindow(window, transient);
 
         var state = HookedWindows.GetOrCreateValue(window);
@@ -419,6 +421,15 @@ internal static class DeskSpaceFluentBackdropV380
         lbStyle.Setters.Add(new Setter(Control.BorderThicknessProperty, new Thickness(1)));
         window.Resources[typeof(ListBox)] = lbStyle;
 
+        ApplyControlResourceStyles(window, p);
+    }
+
+    internal static void ApplyControlResourceStyles(Window window, DeskSpaceDesignV283.Palette? palette = null)
+    {
+        if (window == null)
+            return;
+        var p = palette ?? DeskSpaceDesignV283.Current;
+
         // ComboBoxItem style so dropdown menus always match the active theme cleanly
         var cbiStyle = new Style(typeof(ComboBoxItem));
         cbiStyle.Setters.Add(new Setter(Control.BackgroundProperty, DeskSpaceDesignV283.Solid(p.Raised)));
@@ -439,6 +450,17 @@ internal static class DeskSpaceFluentBackdropV380
             p.HighContrast ? p.Text : Color.FromRgb(15, 23, 42))));
         cbStyle.Setters.Add(new Setter(Control.BorderBrushProperty, DeskSpaceDesignV283.Solid(p.Border)));
         window.Resources[typeof(ComboBox)] = cbStyle;
+
+        // Style PasswordBox cleanly in both Light and Dark mode so masked dots never wash out on white backgrounds
+        var pbStyle = new Style(typeof(PasswordBox));
+        pbStyle.Setters.Add(new Setter(Control.BackgroundProperty, DeskSpaceDesignV283.Solid(DeskSpaceDesignV283.InputBg(p))));
+        pbStyle.Setters.Add(new Setter(Control.ForegroundProperty, DeskSpaceDesignV283.Solid(p.Text)));
+        pbStyle.Setters.Add(new Setter(Control.BorderBrushProperty, DeskSpaceDesignV283.Solid(p.Border)));
+        pbStyle.Setters.Add(new Setter(Control.BorderThicknessProperty, new Thickness(1)));
+        pbStyle.Setters.Add(new Setter(Control.PaddingProperty, new Thickness(9, 7, 9, 7)));
+        pbStyle.Setters.Add(new Setter(TextBoxBase.CaretBrushProperty, DeskSpaceDesignV283.Solid(DeskSpaceDesignV283.AccentText(p))));
+        pbStyle.Setters.Add(new Setter(TextBoxBase.SelectionBrushProperty, DeskSpaceDesignV283.Solid(p.AccentSoft)));
+        window.Resources[typeof(PasswordBox)] = pbStyle;
     }
 
     private static void ApplyMainWindowChrome(MainWindow window, DeskSpaceDesignV283.Palette p)
@@ -890,5 +912,136 @@ internal static class DeskSpaceFluentBackdropV380
             EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
         };
         element.BeginAnimation(UIElement.OpacityProperty, anim);
+    }
+
+    private sealed class PlaceholderAdorner : Adorner
+    {
+        private string _placeholder;
+
+        public PlaceholderAdorner(TextBox adornedBox, string placeholder) : base(adornedBox)
+        {
+            _placeholder = placeholder ?? "";
+            IsHitTestVisible = false;
+        }
+
+        public void SetText(string placeholder)
+        {
+            _placeholder = placeholder ?? "";
+            InvalidateVisual();
+        }
+
+        protected override void OnRender(DrawingContext drawingContext)
+        {
+            if (AdornedElement is not TextBox tb || !tb.IsVisible || !string.IsNullOrEmpty(tb.Text) || string.IsNullOrEmpty(_placeholder))
+                return;
+
+            var p = DeskSpaceDesignV283.Current;
+            var typeface = new Typeface(tb.FontFamily, tb.FontStyle, FontWeights.Normal, tb.FontStretch);
+            double fontSize = tb.FontSize > 0 ? tb.FontSize : 12.5;
+            double dpi = VisualTreeHelper.GetDpi(tb).PixelsPerDip;
+            var formatted = new FormattedText(
+                _placeholder,
+                CultureInfo.CurrentUICulture,
+                FlowDirection.LeftToRight,
+                typeface,
+                fontSize,
+                DeskSpaceDesignV283.Solid(p.Muted),
+                dpi)
+            {
+                Trimming = TextTrimming.CharacterEllipsis,
+                MaxTextWidth = Math.Max(16, tb.ActualWidth - tb.Padding.Left - tb.Padding.Right - 6),
+                MaxTextHeight = Math.Max(16, tb.ActualHeight - tb.Padding.Top - tb.Padding.Bottom - 2)
+            };
+
+            double x = tb.Padding.Left + 2;
+            double y = tb.AcceptsReturn
+                ? tb.Padding.Top + 1
+                : Math.Max(tb.Padding.Top, (tb.ActualHeight - formatted.Height) * 0.5);
+            drawingContext.DrawText(formatted, new Point(x, y));
+        }
+    }
+
+    private static readonly ConditionalWeakTable<TextBox, PlaceholderAdorner> AttachedPlaceholders = new();
+
+    internal static void AttachPlaceholder(TextBox box, string placeholder)
+    {
+        if (box == null)
+            return;
+
+        if (AttachedPlaceholders.TryGetValue(box, out var existing))
+        {
+            existing.SetText(placeholder ?? "");
+            return;
+        }
+
+        var adorner = new PlaceholderAdorner(box, placeholder ?? "");
+        AttachedPlaceholders.Add(box, adorner);
+        bool hooksAttached = false;
+
+        void TryAttachToLayer()
+        {
+            var layer = AdornerLayer.GetAdornerLayer(box);
+            if (layer == null)
+                return;
+            var current = layer.GetAdorners(box);
+            if (current == null || !current.Contains(adorner))
+                layer.Add(adorner);
+            adorner.InvalidateVisual();
+        }
+
+        void OnThemeChanged() => box.Dispatcher.BeginInvoke(new Action(() => adorner.InvalidateVisual()));
+
+        box.Loaded += (_, _) =>
+        {
+            TryAttachToLayer();
+            if (!hooksAttached)
+            {
+                hooksAttached = true;
+                ThemeChanged += OnThemeChanged;
+            }
+        };
+        box.Unloaded += (_, _) =>
+        {
+            if (hooksAttached)
+            {
+                hooksAttached = false;
+                ThemeChanged -= OnThemeChanged;
+            }
+        };
+        box.TextChanged += (_, _) => adorner.InvalidateVisual();
+        box.IsVisibleChanged += (_, _) =>
+        {
+            if (box.IsVisible)
+                TryAttachToLayer();
+            adorner.InvalidateVisual();
+        };
+        box.SizeChanged += (_, _) => adorner.InvalidateVisual();
+
+        if (box.IsLoaded)
+        {
+            TryAttachToLayer();
+            hooksAttached = true;
+            ThemeChanged += OnThemeChanged;
+        }
+    }
+
+    internal static StackPanel CreateLabeledField(
+        string label,
+        UIElement control,
+        DeskSpaceDesignV283.Palette? palette = null,
+        double bottomMargin = 6)
+    {
+        var p = palette ?? DeskSpaceDesignV283.Current;
+        var stack = new StackPanel { Margin = new Thickness(0, 0, 0, bottomMargin) };
+        stack.Children.Add(new TextBlock
+        {
+            Text = label ?? "",
+            FontSize = 11.5,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = DeskSpaceDesignV283.Solid(p.Muted),
+            Margin = new Thickness(0, 0, 0, 3)
+        });
+        stack.Children.Add(control);
+        return stack;
     }
 }

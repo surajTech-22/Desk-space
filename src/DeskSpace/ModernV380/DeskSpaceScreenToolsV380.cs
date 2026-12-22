@@ -367,8 +367,15 @@ internal static class DeskSpaceScreenToolsV380
                 FontFamily = new FontFamily("Segoe UI Variable, Segoe UI")
             }
         };
-        Canvas.SetLeft(hintBanner, Math.Max(20, (virtWidth - 360) * 0.5));
-        Canvas.SetTop(hintBanner, 18);
+        var cursorMonitorWa = Forms.Screen.FromPoint(Forms.Control.MousePosition).WorkingArea;
+        var physVirt = Forms.SystemInformation.VirtualScreen;
+        double approxScaleX = physVirt.Width > 0 && virtWidth > 0 ? physVirt.Width / virtWidth : 1.0;
+        double approxScaleY = physVirt.Height > 0 && virtHeight > 0 ? physVirt.Height / virtHeight : 1.0;
+        double monitorLeftDip = (cursorMonitorWa.Left - physVirt.Left) / approxScaleX;
+        double monitorTopDip = (cursorMonitorWa.Top - physVirt.Top) / approxScaleY;
+        double monitorWidthDip = cursorMonitorWa.Width / approxScaleX;
+        Canvas.SetLeft(hintBanner, Math.Clamp(monitorLeftDip + (monitorWidthDip - 360) * 0.5, 16, Math.Max(16, virtWidth - 376)));
+        Canvas.SetTop(hintBanner, Math.Clamp(monitorTopDip + 18, 12, Math.Max(12, virtHeight - 54)));
         rootCanvas.Children.Add(hintBanner);
 
         var actionPanel = new WrapPanel { Orientation = Orientation.Horizontal };
@@ -541,26 +548,23 @@ internal static class DeskSpaceScreenToolsV380
                     System.Windows.Clipboard.SetText(tsv);
                     DeskSpaceRichClipboardV380.AddTextEntry(tsv, "Table OCR (TSV)");
 
-                    if (getWorkspace != null)
-                    {
-                        var answer = System.Windows.MessageBox.Show(
-                            overlay,
-                            $"Copied {grid.Count} row(s) as Excel-ready TSV to clipboard.\n\nSave as a new Custom Data tab in DeskSpace?",
-                            "Table → Excel/Tab",
-                            MessageBoxButton.YesNo,
-                            MessageBoxImage.Question);
+                    var answer = System.Windows.MessageBox.Show(
+                        overlay,
+                        $"Copied {grid.Count} row(s) as Excel-ready TSV to clipboard.\n\nSave as a new Custom Data tab in DeskSpace?",
+                        "Table → Excel/Tab",
+                        MessageBoxButton.YesNo,
+                        MessageBoxImage.Question);
 
-                        if (answer == MessageBoxResult.Yes)
+                    if (answer == MessageBoxResult.Yes)
+                    {
+                        var ws = getWorkspace?.Invoke() ?? DeskSpaceModernHubV380.GetLiveWorkspace();
+                        ws.DataTabs.Add(new DataTab
                         {
-                            var ws = getWorkspace();
-                            ws.DataTabs.Add(new DataTab
-                            {
-                                Name = $"Snip Table {DateTime.Now:HH:mm}",
-                                Cells = grid,
-                                OcrNeedsReview = true
-                            });
-                            saveWorkspace?.Invoke();
-                        }
+                            Name = $"Snip Table {DateTime.Now:HH:mm}",
+                            Cells = grid,
+                            OcrNeedsReview = true
+                        });
+                        (saveWorkspace ?? (() => DeskSpaceModernHubV380.PersistWorkspaceAndRefresh(ws))).Invoke();
                     }
 
                     overlay.Close();
@@ -611,7 +615,7 @@ internal static class DeskSpaceScreenToolsV380
                 }
             });
 
-            AddToolBtn("Send to Device", () =>
+            AddToolBtn("Send to Device", async () =>
             {
                 try
                 {
@@ -620,12 +624,24 @@ internal static class DeskSpaceScreenToolsV380
                     crop.Save(tempPng, DrawingImaging.ImageFormat.Png);
 
                     DeskSpaceDeskTouchBridgeV378.PollIfDueAsync(force: true);
-                    var snap = DeskSpaceDeskTouchBridgeV378.Current;
+                    var snap = await Task.Run(() => DeskSpaceDeskTouchBridgeV378.FetchLiveSnapshot());
                     var target = snap.Devices.FirstOrDefault(d => d.Id == snap.ActiveTargetId && !d.IsLocal && d.SupportsInput)
                                  ?? snap.Devices.FirstOrDefault(d => !d.IsLocal && d.SupportsInput);
-                    int targetId = target?.Id ?? 0;
+                    if (target == null)
+                    {
+                        try { File.Delete(tempPng); } catch { }
+                        System.Windows.MessageBox.Show(
+                            overlay,
+                            snap.IsLive
+                                ? "No remote DeskTouch device is connected right now."
+                                : "DeskTouch Vision is offline. Open DeskTouch Ecosystem Hub to launch or pair a device.",
+                            "Send to Device",
+                            MessageBoxButton.OK,
+                            MessageBoxImage.Information);
+                        return;
+                    }
 
-                    DeskSpaceDeskTouchBridgeV378.DropFilePathAsync(targetId, tempPng);
+                    DeskSpaceDeskTouchBridgeV378.DropFilePathAsync(target.Id, tempPng);
                     overlay.Close();
                 }
                 catch (Exception ex)
@@ -1211,19 +1227,38 @@ internal sealed class FloatingPinnedSnipV380 : Window
         });
         actions.Children.Add(opBtn);
 
-        actions.Children.Add(MakeMiniBtn("Copy", "Copy image to clipboard", () =>
+        System.Windows.Threading.DispatcherTimer? copyResetTimer = null;
+        Button? copyBtn = null;
+        copyBtn = MakeMiniBtn("Copy", "Copy image to clipboard", () =>
         {
             try
             {
                 System.Windows.Clipboard.SetImage(bmpSrc);
+                if (copyBtn != null)
+                {
+                    copyBtn.Content = "Copied ✓";
+                    copyResetTimer?.Stop();
+                    copyResetTimer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(1.5) };
+                    copyResetTimer.Tick += (_, _) =>
+                    {
+                        copyResetTimer?.Stop();
+                        if (copyBtn != null) copyBtn.Content = "Copy";
+                    };
+                    copyResetTimer.Start();
+                }
             }
             catch
             {
             }
-        }));
+        });
+        actions.Children.Add(copyBtn);
 
-        actions.Children.Add(MakeMiniBtn("OCR", "Extract text via OCR", async () =>
+        Button? ocrBtn = null;
+        ocrBtn = MakeMiniBtn("OCR", "Extract text via OCR", async () =>
         {
+            if (ocrBtn == null) return;
+            ocrBtn.IsEnabled = false;
+            ocrBtn.Content = "OCR…";
             try
             {
                 string txt = await DeskSpaceScreenToolsV380.RecognizeBitmapAsync(_bitmap);
@@ -1231,12 +1266,28 @@ internal sealed class FloatingPinnedSnipV380 : Window
                 {
                     System.Windows.Clipboard.SetText(txt);
                     DeskSpaceRichClipboardV380.AddTextEntry(txt, "Pinned Snip OCR");
+                    ocrBtn.Content = "OCR ✓";
+                }
+                else
+                {
+                    ocrBtn.Content = "No text";
                 }
             }
             catch
             {
+                ocrBtn.Content = "OCR err";
             }
-        }));
+            finally
+            {
+                await Task.Delay(1400);
+                if (IsVisible)
+                {
+                    ocrBtn.Content = "OCR";
+                    ocrBtn.IsEnabled = true;
+                }
+            }
+        });
+        actions.Children.Add(ocrBtn);
 
         actions.Children.Add(MakeMiniBtn("×", "Close pinned snip", Close));
 
@@ -1255,13 +1306,24 @@ internal sealed class FloatingPinnedSnipV380 : Window
         chrome.Child = root;
         Content = chrome;
 
-        _image.MouseLeftButtonDown += (_, e) =>
+        void TryDragWindow(object? sender, MouseButtonEventArgs e)
         {
-            if (e.ButtonState == MouseButtonState.Pressed)
+            if (e.ButtonState != MouseButtonState.Pressed) return;
+            if (e.OriginalSource is DependencyObject dep)
             {
-                try { DragMove(); } catch { }
+                DependencyObject? cur = dep;
+                while (cur != null)
+                {
+                    if (cur is System.Windows.Controls.Primitives.ButtonBase) return;
+                    cur = VisualTreeHelper.GetParent(cur);
+                }
             }
-        };
+            try { DragMove(); } catch { }
+        }
+
+        _image.MouseLeftButtonDown += TryDragWindow;
+        toolbar.MouseLeftButtonDown += TryDragWindow;
+        chrome.MouseLeftButtonDown += TryDragWindow;
 
         PreviewMouseWheel += (_, e) =>
         {
@@ -1284,6 +1346,7 @@ internal sealed class FloatingPinnedSnipV380 : Window
 
         Closed += (_, _) =>
         {
+            copyResetTimer?.Stop();
             try { _bitmap.Dispose(); } catch { }
         };
     }

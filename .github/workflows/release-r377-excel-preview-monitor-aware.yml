@@ -313,11 +313,11 @@ jobs:
           if($latest.Major -ne 1 -or $latest.Minor -ne 5){
               throw 'Unexpected DeskSpace stable version family'
           }
-          $nextBuild=1164
+          $nextBuild=1165
           $version="1.5.$nextBuild"
           $existing=(gh api 'repos/surajTech-22/Desk-space/releases?per_page=100' | Out-String | ConvertFrom-Json)
           if($LASTEXITCODE -ne 0){throw 'Could not read current GitHub releases'}
-          foreach($tag in @('v1.5.1164','tester-v1.5.1164')){
+          foreach($tag in @('v1.5.1165','tester-v1.5.1165')){
             if(@($existing | Where-Object {$_.tag_name -eq $tag}).Count -ne 0){
               throw ('Refuse to overwrite existing release: '+$tag)
             }
@@ -551,7 +551,7 @@ jobs:
               $tag=$entry.Tag
               gh release view $tag -R $repo *> $null
               if($LASTEXITCODE -eq 0){throw "Refusing to overwrite release $tag"}
-              $notes="DeskSpace 1.5.1164: Removed global Ctrl+Shift+P capture so DeskSpace Command Bar uses Alt+Space only (preventing conflicts with Antigravity, VS Code, Chrome & Excel), and added app-first Alt+Space priority yielding via non-greedy low-level hook + live OS global-hotkey probe + fullscreen/menu/VM/design/terminal detection + customizable per-app Alt+Space priority list."
+              $notes="DeskSpace 1.5.1165: Unified dark-mode ComboBox/PasswordBox contrast & resource styles, field labels/placeholders/clear buttons, scroll safety, and live theme sync across all ModernV380 panels; added live Schedule/AppCategory/MonitorTopology triggers, Browse/Layout pickers & Command Bar indexing for Automation Pro (preserving IsActionSafe blocks); plus Window Power, Excel Pro diff/rollback, File Toolkit, Local AI, Vault Pro, Notes color tags, Rich Clipboard HEX/RGB/HSL & multi-file send, DeskTouch editable OCR preview, Screen Tools monitor-aware hints, Bento Dashboard, and Donut Aurora/Wireframe contrast fixes."
               if($entry.Pre){
                   gh release create $tag @assets --prerelease -R $repo --target $env:GITHUB_SHA --title "DeskSpace $version Tester Modern Suite & Pinned App Files" --notes $notes
               }else{
@@ -573,14 +573,14 @@ jobs:
               }
           }
           Write-Host "R377 Excel Preview & Monitor-Aware Widgets release SUCCESS: same SHA256 installer published to Tester and Stable."
-      - name: Send fresh SHA256-verified v1.5.1164 notification hints to both installed channels
+      - name: Send fresh SHA256-verified v1.5.1165 notification hints to both installed channels
         shell: pwsh
         run: |
           $ErrorActionPreference='Stop'
           $topic='https://ntfy.sh/deskspace-verified-release-r133-20261026-9a6c412f'
-          foreach($hint in @('stable|v1.5.1164','tester|tester-v1.5.1164')){
+          foreach($hint in @('stable|v1.5.1165','tester|tester-v1.5.1165')){
             try{
-              $response=Invoke-RestMethod -Uri $topic -Method Post -Body ([Text.Encoding]::UTF8.GetBytes($hint)) -ContentType 'text/plain; charset=utf-8' -TimeoutSec 15 -Headers @{ 'Title'='DeskSpace stable update v1.5.1164 available' }
+              $response=Invoke-RestMethod -Uri $topic -Method Post -Body ([Text.Encoding]::UTF8.GetBytes($hint)) -ContentType 'text/plain; charset=utf-8' -TimeoutSec 15 -Headers @{ 'Title'='DeskSpace stable update v1.5.1165 available' }
               if($response.event -ne 'message'){throw ('Relay rejected '+$hint)}
               Write-Host ('ACKNOWLEDGED official release hint: '+$hint)
             }catch{
