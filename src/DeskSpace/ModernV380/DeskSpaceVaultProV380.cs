@@ -248,8 +248,8 @@ internal static class DeskSpaceVaultProV380
         root.Children.Add(contentHost);
 
         var vaultTabView = new Grid();
-        var generatorTabView = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Visibility = Visibility.Collapsed };
-        var backupTabView = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Visibility = Visibility.Collapsed };
+        var generatorTabView = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Padding = new Thickness(0, 0, 10, 6), Visibility = Visibility.Collapsed };
+        var backupTabView = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Padding = new Thickness(0, 0, 10, 6), Visibility = Visibility.Collapsed };
         contentHost.Children.Add(vaultTabView);
         contentHost.Children.Add(generatorTabView);
         contentHost.Children.Add(backupTabView);
@@ -266,14 +266,27 @@ internal static class DeskSpaceVaultProV380
             void StyleTab(Button? b, bool active)
             {
                 if (b == null) return;
-                b.Background = DeskSpaceDesignV283.Solid(active ? palette.Accent : DeskSpaceDesignV283.SecondaryButtonBg(palette));
-                b.Foreground = DeskSpaceDesignV283.Solid(active ? DeskSpaceDesignV283.OnAccent(palette.Accent, palette.HighContrast) : palette.Text);
-                b.BorderBrush = DeskSpaceDesignV283.Solid(active ? palette.Accent : palette.Border);
+                var curP = DeskSpaceDesignV283.Current;
+                b.Background = DeskSpaceDesignV283.Solid(active ? curP.Accent : DeskSpaceDesignV283.SecondaryButtonBg(curP));
+                b.Foreground = DeskSpaceDesignV283.Solid(active ? DeskSpaceDesignV283.OnAccent(curP.Accent, curP.HighContrast) : curP.Text);
+                b.BorderBrush = DeskSpaceDesignV283.Solid(active ? curP.Accent : curP.Border);
             }
             StyleTab(tabVaultBtn, tab == "vault");
             StyleTab(tabGenBtn, tab == "generator");
             StyleTab(tabBackupBtn, tab == "backup");
         }
+
+        void OnVaultThemeChanged()
+        {
+            if (!win.Dispatcher.CheckAccess())
+            {
+                win.Dispatcher.BeginInvoke(new Action(OnVaultThemeChanged));
+                return;
+            }
+            DeskSpaceFluentBackdropV380.ApplyToWindow(win);
+            SelectTab(activeTab);
+        }
+        DeskSpaceFluentBackdropV380.ThemeChanged += OnVaultThemeChanged;
 
         tabVaultBtn = DeskSpaceFluentBackdropV380.CreatePillButton("Vault & 2FA", () => SelectTab("vault"), primary: true, "Passwords and live TOTP 2FA codes");
         tabVaultBtn.Margin = new Thickness(0, 0, 8, 0);
@@ -414,15 +427,32 @@ internal static class DeskSpaceVaultProV380
         };
         ScrollViewer.SetHorizontalScrollBarVisibility(entriesList, ScrollBarVisibility.Disabled);
         AutomationProperties.SetName(entriesList, "Vault secret entries");
-        var listCard = DeskSpaceFluentBackdropV380.CreateCard(entriesList, palette);
-        listCard.Padding = new Thickness(8);
+        var listCard = DeskSpaceFluentBackdropV380.CreateListPanel(
+            "Vault Entries",
+            entriesList,
+            "No saved vault entries yet.",
+            out var entriesCountBadge,
+            out var entriesEmptyOverlay,
+            palette);
         Grid.SetColumn(listCard, 0);
         bodyGrid.Children.Add(listCard);
 
-        var editorScroll = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+        var editorDock = new DockPanel();
+        var editorScroll = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Padding = new Thickness(0, 0, 6, 4) };
         var editorStack = new StackPanel();
         editorScroll.Content = editorStack;
-        var editorCard = DeskSpaceFluentBackdropV380.CreateCard(editorScroll, palette);
+        var entryActions = new WrapPanel { Margin = new Thickness(0, 10, 0, 0) };
+        var entryActionsBorder = new Border
+        {
+            BorderBrush = DeskSpaceDesignV283.Solid(palette.Border),
+            BorderThickness = new Thickness(0, 1, 0, 0),
+            Margin = new Thickness(0, 8, 0, 0),
+            Child = entryActions
+        };
+        DockPanel.SetDock(entryActionsBorder, Dock.Bottom);
+        editorDock.Children.Add(entryActionsBorder);
+        editorDock.Children.Add(editorScroll);
+        var editorCard = DeskSpaceFluentBackdropV380.CreateCard(editorDock, palette);
         Grid.SetColumn(editorCard, 2);
         bodyGrid.Children.Add(editorCard);
 
@@ -436,10 +466,12 @@ internal static class DeskSpaceVaultProV380
         editorStack.Children.Add(DeskSpaceFluentBackdropV380.CreateSectionHeader("Entry Details", palette));
         editorStack.Children.Add(new TextBlock { Text = "Label / Service", FontSize = 11.5, Foreground = DeskSpaceDesignV283.Solid(palette.Muted) });
         var labelBox = MakeField("Account or service name (required)");
+        DeskSpaceFluentBackdropV380.AttachPlaceholder(labelBox, "e.g. HDFC NetBanking or GitHub");
         editorStack.Children.Add(labelBox);
 
         editorStack.Children.Add(new TextBlock { Text = "Username / Email", FontSize = 11.5, Foreground = DeskSpaceDesignV283.Solid(palette.Muted) });
         var userBox = MakeField("Username or email address");
+        DeskSpaceFluentBackdropV380.AttachPlaceholder(userBox, "name@example.com or login ID");
         editorStack.Children.Add(userBox);
 
         editorStack.Children.Add(new TextBlock { Text = "Password", FontSize = 11.5, Foreground = DeskSpaceDesignV283.Solid(palette.Muted) });
@@ -539,6 +571,7 @@ internal static class DeskSpaceVaultProV380
 
         editorStack.Children.Add(new TextBlock { Text = "2FA / TOTP Secret (optional Base32 or otpauth:// URI)", FontSize = 11.5, Foreground = DeskSpaceDesignV283.Solid(palette.Muted) });
         var totpSecretBox = MakeField("e.g. JBSWY3DPEHPK3PXP or otpauth://totp/...");
+        DeskSpaceFluentBackdropV380.AttachPlaceholder(totpSecretBox, "e.g. JBSWY3DPEHPK3PXP or otpauth://totp/...");
         editorStack.Children.Add(totpSecretBox);
 
         // Live TOTP 2FA Panel
@@ -595,9 +628,6 @@ internal static class DeskSpaceVaultProV380
         editorStack.Children.Add(totpCard);
 
         editorStack.Children.Add(entryFeedbackText);
-
-        var entryActions = new WrapPanel();
-        editorStack.Children.Add(entryActions);
 
         vaultTabView.Children.Add(lockedScroll);
         vaultTabView.Children.Add(unlockedGrid);
@@ -666,6 +696,8 @@ internal static class DeskSpaceVaultProV380
             if (!vault.IsUnlocked)
             {
                 entriesList.ItemsSource = Array.Empty<VaultEntryRow>();
+                entriesCountBadge.Text = "0";
+                entriesEmptyOverlay.Visibility = Visibility.Collapsed;
                 return;
             }
             string query = searchBox.Text.Trim();
@@ -678,6 +710,14 @@ internal static class DeskSpaceVaultProV380
                 .Select(e => new VaultEntryRow(e.Id, e.Label, e.Username, totpStore.HasSecret(e.Id)))
                 .ToList();
             entriesList.ItemsSource = rows;
+            entriesCountBadge.Text = rows.Count.ToString();
+            if (entriesEmptyOverlay.Child is TextBlock emptyTb)
+            {
+                emptyTb.Text = string.IsNullOrEmpty(query)
+                    ? "No saved vault entries yet."
+                    : "No entries match your search.";
+            }
+            entriesEmptyOverlay.Visibility = rows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
             if (selectedEntryId.HasValue)
             {
                 var match = rows.FirstOrDefault(r => r.Id == selectedEntryId.Value);
@@ -721,6 +761,8 @@ internal static class DeskSpaceVaultProV380
             confirmMasterField.Visibility = vault.IsInitialized ? Visibility.Collapsed : Visibility.Visible;
             ClearEditorFields();
             entriesList.ItemsSource = Array.Empty<VaultEntryRow>();
+            entriesCountBadge.Text = "0";
+            entriesEmptyOverlay.Visibility = Visibility.Collapsed;
             if (showSecretPlain && toggleRevealBtn != null)
             {
                 showSecretPlain = false;
@@ -1095,7 +1137,7 @@ internal static class DeskSpaceVaultProV380
 
         var wordsLabel = new TextBlock { Text = "Words: 5", FontWeight = FontWeights.SemiBold, Foreground = DeskSpaceDesignV283.Solid(palette.Text), Margin = new Thickness(0, 0, 0, 4) };
         var wordsSlider = new Slider { Minimum = 3, Maximum = 10, Value = 5, IsSnapToTickEnabled = true, TickFrequency = 1, Margin = new Thickness(0, 0, 0, 8) };
-        var sepCombo = new ComboBox { Width = 140, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 0, 0, 8), ItemsSource = new[] { "-", ".", "_", " " }, SelectedIndex = 0 };
+        var sepCombo = new ComboBox { Width = 190, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 2, 0, 10), ItemsSource = new[] { "Hyphen (-)", "Dot (.)", "Underscore (_)", "Space ( )" }, SelectedIndex = 0 };
         var phraseBox = new TextBox { FontFamily = new FontFamily("Consolas, Cascadia Mono, Segoe UI"), FontSize = 15, IsReadOnly = true, Margin = new Thickness(0, 0, 0, 6) };
         DeskSpaceDesignV283.Input(phraseBox, palette);
         var phraseInfo = new TextBlock { FontSize = 12, Foreground = DeskSpaceDesignV283.Solid(palette.Muted), Margin = new Thickness(0, 0, 0, 10) };
@@ -1104,7 +1146,7 @@ internal static class DeskSpaceVaultProV380
         {
             int count = (int)Math.Round(wordsSlider.Value);
             wordsLabel.Text = $"Words: {count}";
-            string sep = sepCombo.SelectedItem as string ?? "-";
+            string sep = sepCombo.SelectedIndex switch { 1 => ".", 2 => "_", 3 => " ", _ => "-" };
             string phrase = PasswordGeneratorV380.GeneratePassphrase(count, sep);
             phraseBox.Text = phrase;
             double wordBits = count * 8.0; // log2(256) = 8 bits per word
@@ -1154,7 +1196,7 @@ internal static class DeskSpaceVaultProV380
         exportInner.Children.Add(expPass1);
         exportInner.Children.Add(new TextBlock { Text = "Confirm Passphrase", FontSize = 11.5, Foreground = DeskSpaceDesignV283.Solid(palette.Muted) });
         exportInner.Children.Add(expPass2);
-        exportInner.Children.Add(DeskSpaceFluentBackdropV380.CreatePillButton("Export Encrypted Backup (.dsbak)...", () =>
+        var exportBtn = DeskSpaceFluentBackdropV380.CreatePillButton("Export Encrypted Backup (.dsbak)...", () =>
         {
             string p1 = expPass1.Password;
             string p2 = expPass2.Password;
@@ -1186,7 +1228,9 @@ internal static class DeskSpaceVaultProV380
             {
                 expStatus.Text = "Export failed: " + ex.Message;
             }
-        }, primary: true));
+        }, primary: true);
+        exportBtn.HorizontalAlignment = HorizontalAlignment.Left;
+        exportInner.Children.Add(exportBtn);
         exportInner.Children.Add(expStatus);
         var exportCard = DeskSpaceFluentBackdropV380.CreateCard(exportInner, palette);
         exportCard.Margin = new Thickness(0, 0, 0, 14);
@@ -1202,7 +1246,8 @@ internal static class DeskSpaceVaultProV380
             Foreground = DeskSpaceDesignV283.Solid(palette.Muted),
             Margin = new Thickness(0, 0, 0, 10)
         });
-        var impFileBox = MakeField("Path to .dsbak backup archive");
+        var impFileBox = new TextBox { ToolTip = "Path to .dsbak backup archive" };
+        DeskSpaceDesignV283.Input(impFileBox, palette);
         DeskSpaceFluentBackdropV380.AttachPlaceholder(impFileBox, "Select or paste .dsbak backup archive path…");
         var pickFileBtn = DeskSpaceFluentBackdropV380.CreatePillButton("Browse...", () =>
         {
@@ -1228,7 +1273,7 @@ internal static class DeskSpaceVaultProV380
         importInner.Children.Add(impRow);
         importInner.Children.Add(new TextBlock { Text = "Backup Passphrase", FontSize = 11.5, Foreground = DeskSpaceDesignV283.Solid(palette.Muted) });
         importInner.Children.Add(impPass);
-        importInner.Children.Add(DeskSpaceFluentBackdropV380.CreatePillButton("Restore Backup", () =>
+        var restoreBtn = DeskSpaceFluentBackdropV380.CreatePillButton("Restore Backup", () =>
         {
             try
             {
@@ -1240,7 +1285,9 @@ internal static class DeskSpaceVaultProV380
             {
                 impStatus.Text = "Restore failed: " + ex.Message;
             }
-        }, primary: false));
+        }, primary: false);
+        restoreBtn.HorizontalAlignment = HorizontalAlignment.Left;
+        importInner.Children.Add(restoreBtn);
         importInner.Children.Add(impStatus);
         backupStack.Children.Add(DeskSpaceFluentBackdropV380.CreateCard(importInner, palette));
 
@@ -1280,6 +1327,7 @@ internal static class DeskSpaceVaultProV380
 
         win.Closed += (_, _) =>
         {
+            DeskSpaceFluentBackdropV380.ThemeChanged -= OnVaultThemeChanged;
             totpTimer.Stop();
             idleTimer.Stop();
             SystemEvents.SessionSwitch -= onSessionSwitch;

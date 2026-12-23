@@ -171,6 +171,7 @@ internal static class DeskSpaceDesignV283
         TextOptions.SetTextFormattingMode(window,
             TextFormattingMode.Display);
         TextOptions.SetTextRenderingMode(window,TextRenderingMode.ClearType);
+        DeskSpaceFluentBackdropV380.ApplyControlResourceStyles(window,p);
     }
 
     // The Button template preserves the native Button, keyboard focus,
@@ -184,7 +185,7 @@ internal static class DeskSpaceDesignV283
         button.Foreground=Solid(primary?OnAccent(p.Accent,p.HighContrast):p.Text);
         button.BorderBrush=Solid(primary?p.Accent:p.Border);
         button.BorderThickness=new Thickness(p.HighContrast?2:1);
-        button.Padding=new Thickness(13,9,13,9);
+        button.Padding=new Thickness(13,8,13,8);
         button.MinHeight=Math.Max(button.MinHeight,34);
         button.Cursor=System.Windows.Input.Cursors.Hand;
         var border=new FrameworkElementFactory(typeof(Border)){
@@ -203,14 +204,20 @@ internal static class DeskSpaceDesignV283
             new System.Windows.Data.Binding(nameof(Control.BorderThickness))
             {RelativeSource=new System.Windows.Data.RelativeSource(
                 System.Windows.Data.RelativeSourceMode.TemplatedParent)});
+        border.SetBinding(Border.PaddingProperty,
+            new System.Windows.Data.Binding(nameof(Control.Padding))
+            {RelativeSource=new System.Windows.Data.RelativeSource(
+                System.Windows.Data.RelativeSourceMode.TemplatedParent)});
         var content=new FrameworkElementFactory(typeof(ContentPresenter));
         content.SetValue(ContentPresenter.RecognizesAccessKeyProperty,true);
-        content.SetValue(ContentPresenter.HorizontalAlignmentProperty,
-            HorizontalAlignment.Stretch);
-        content.SetValue(ContentPresenter.VerticalAlignmentProperty,
-            VerticalAlignment.Center);
-        content.SetValue(ContentPresenter.MarginProperty,
-            new Thickness(0));
+        content.SetBinding(ContentPresenter.HorizontalAlignmentProperty,
+            new System.Windows.Data.Binding(nameof(Control.HorizontalContentAlignment))
+            {RelativeSource=new System.Windows.Data.RelativeSource(
+                System.Windows.Data.RelativeSourceMode.TemplatedParent)});
+        content.SetBinding(ContentPresenter.VerticalAlignmentProperty,
+            new System.Windows.Data.Binding(nameof(Control.VerticalContentAlignment))
+            {RelativeSource=new System.Windows.Data.RelativeSource(
+                System.Windows.Data.RelativeSourceMode.TemplatedParent)});
         border.AppendChild(content);
         var template=new ControlTemplate(typeof(Button))
         {
@@ -234,6 +241,12 @@ internal static class DeskSpaceDesignV283
         hovered.Setters.Add(new Setter(Border.BorderBrushProperty,
             Solid(p.Accent),"Chrome"));
         template.Triggers.Add(hovered);
+        var disabled=new Trigger{
+            Property=UIElement.IsEnabledProperty,Value=false
+        };
+        disabled.Setters.Add(new Setter(UIElement.OpacityProperty,
+            0.45,"Chrome"));
+        template.Triggers.Add(disabled);
         button.Template=template;
         if(string.IsNullOrEmpty(AutomationProperties.GetName(button)) &&
            button.Content is string label)
@@ -247,10 +260,12 @@ internal static class DeskSpaceDesignV283
         text.Foreground=Solid(p.Text);
         text.BorderBrush=Solid(p.Border);
         text.BorderThickness=new Thickness(1);
-        text.Padding=new Thickness(11,9,11,9);
+        text.Padding=new Thickness(10,7,10,7);
         text.CaretBrush=Solid(AccentText(p));
         text.SelectionBrush=Solid(p.AccentSoft);
         text.MinHeight=Math.Max(36,text.MinHeight);
+        if(!text.AcceptsReturn)
+            text.VerticalContentAlignment=VerticalAlignment.Center;
     }
 
     internal static void PasswordInput(PasswordBox box,Palette? palette=null)
@@ -260,10 +275,11 @@ internal static class DeskSpaceDesignV283
         box.Foreground=Solid(p.Text);
         box.BorderBrush=Solid(p.Border);
         box.BorderThickness=new Thickness(1);
-        box.Padding=new Thickness(11,9,11,9);
+        box.Padding=new Thickness(10,7,10,7);
         box.CaretBrush=Solid(AccentText(p));
         box.SelectionBrush=Solid(p.AccentSoft);
         box.MinHeight=Math.Max(36,box.MinHeight);
+        box.VerticalContentAlignment=VerticalAlignment.Center;
     }
 
     internal static void Selection(ListBox list,Palette? palette=null)

@@ -797,7 +797,6 @@ internal static class DeskSpaceNotesSnippetsV380
         DockPanel.SetDock(filterRow, Dock.Top);
         var filterBox = new TextBox
         {
-            MinHeight = 32,
             ToolTip = "Filter notes by title, content, #tag, or color tag"
         };
         DeskSpaceDesignV283.Input(filterBox, palette);
@@ -808,9 +807,9 @@ internal static class DeskSpaceNotesSnippetsV380
             filterBox.Clear();
             filterBox.Focus();
         }, primary: false, "Clear notes filter");
-        clearFilterBtn.MinWidth = 30;
-        clearFilterBtn.MinHeight = 28;
-        clearFilterBtn.Padding = new Thickness(8, 2, 8, 2);
+        clearFilterBtn.MinWidth = 34;
+        clearFilterBtn.MinHeight = 36;
+        clearFilterBtn.Padding = new Thickness(10, 4, 10, 4);
         clearFilterBtn.Margin = new Thickness(6, 0, 0, 0);
         DockPanel.SetDock(clearFilterBtn, Dock.Right);
         filterRow.Children.Add(clearFilterBtn);
@@ -1208,9 +1207,9 @@ internal static class DeskSpaceNotesSnippetsV380
             searchBox.Clear();
             searchBox.Focus();
         }, primary: false, "Clear snippet search");
-        clearSearchBtn.MinWidth = 30;
-        clearSearchBtn.MinHeight = 28;
-        clearSearchBtn.Padding = new Thickness(8, 2, 8, 2);
+        clearSearchBtn.MinWidth = 34;
+        clearSearchBtn.MinHeight = 36;
+        clearSearchBtn.Padding = new Thickness(10, 4, 10, 4);
         clearSearchBtn.Margin = new Thickness(6, 0, 0, 0);
         DockPanel.SetDock(clearSearchBtn, Dock.Right);
         searchRow.Children.Add(clearSearchBtn);
@@ -1259,8 +1258,13 @@ internal static class DeskSpaceNotesSnippetsV380
         rowTemplate.VisualTree = rowStackFactory;
         list.ItemTemplate = rowTemplate;
 
-        var listCard = DeskSpaceFluentBackdropV380.CreateCard(list, palette);
-        listCard.Padding = new Thickness(8);
+        var listCard = DeskSpaceFluentBackdropV380.CreateListPanel(
+            "Saved Snippets",
+            list,
+            "No snippets match. Add snippets in Workspace → Notes or adjust your search filter.",
+            out var snippetCountBadge,
+            out var snippetEmptyOverlay,
+            palette);
         root.Children.Add(listCard);
 
         void RefreshList()
@@ -1274,6 +1278,8 @@ internal static class DeskSpaceNotesSnippetsV380
                 .Select(s => new SnippetLauncherRow(s))
                 .ToList();
             list.ItemsSource = filtered;
+            snippetCountBadge.Text = filtered.Count.ToString();
+            snippetEmptyOverlay.Visibility = filtered.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
             if (filtered.Count > 0)
                 list.SelectedIndex = 0;
         }

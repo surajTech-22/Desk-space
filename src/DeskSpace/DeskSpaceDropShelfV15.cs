@@ -253,6 +253,7 @@ internal sealed class DeskSpaceDropShelfV15 : IDisposable
         // positions and UI state remain independent of shared context.
         DeskSpaceSmartContextDeckV280.Changed+=ContextChangedV280;
         DeskSpaceExcelClipboardV39.ClipsChanged+=OnClipsChangedV376;
+        DeskSpaceExcelClipboardV39.BeforeModalDialog+=OnBeforeModalDialogV377;
         DeskSpaceDeskTouchBridgeV378.Changed+=OnDeskTouchChangedV378;
         DeskSpaceDeskTouchBridgeV378.PollIfDueAsync(force:true);
         host.AllowDrop=true;
@@ -1199,18 +1200,28 @@ internal sealed class DeskSpaceDropShelfV15 : IDisposable
             catch{}
         }
     }
-    private bool excelExpandedV122=true,excelRefreshingV122;
+    private bool excelExpandedV122=true,excelRefreshingV122,reviewingExcelV122;
     private readonly List<(Guid Id,string Name,int Writable)> excelMatchesV122=new();
     private readonly DispatcherTimer excelSuggestTimerV122=new(){
         Interval=TimeSpan.FromSeconds(18)
     };
     private bool excelSuggestTimerConnectedV122;
+    private void OnBeforeModalDialogV377()
+    {
+        if(disposed)return;
+        if(!host.Dispatcher.CheckAccess())
+        {
+            host.Dispatcher.BeginInvoke(new Action(OnBeforeModalDialogV377));
+            return;
+        }
+        deckPreview?.Close();
+    }
     // Read-only previews only. Requires an ACTUAL foreground Excel window,
     // a unique saved reference-label signature and at least one safe value.
     // Never silently change a workbook.
     private async void RefreshExcelSuggestionsV122()
     {
-        if(disposed||excelRefreshingV122)return;
+        if(disposed||excelRefreshingV122||reviewingExcelV122)return;
         excelRefreshingV122=true;
         try
         {
@@ -1247,26 +1258,44 @@ internal sealed class DeskSpaceDropShelfV15 : IDisposable
     }
     private async void ReviewExcelSuggestionV122(Guid id)
     {
+        if(reviewingExcelV122)return;
+        reviewingExcelV122=true;
         try
         {
+            OnBeforeModalDialogV377();
             var saved=DeskSpaceExcelStoreV16.Load();
             var item=saved.FirstOrDefault(x=>x.Id==id);
             if(item==null)throw new InvalidOperationException(
                 "The saved mapping changed. Refresh suggestions.");
+            bool useOverwrite=false;
             var proposal=await DeskSpaceExcelWorkerV41.PreviewAsync(
                 item,false,false);
             if(!proposal.Verified || proposal.Writable<1)
+            {
+                var overwriteProposal=await DeskSpaceExcelWorkerV41.PreviewAsync(
+                    item,false,true);
+                if(overwriteProposal.Verified && overwriteProposal.Writable>0)
+                {
+                    proposal=overwriteProposal;
+                    useOverwrite=true;
+                }
+            }
+            if(!proposal.Verified || proposal.Writable<1)
                 throw new InvalidOperationException(
-                    "The Excel headers or destination changed. No values pasted.");
-            if(MessageBox.Show(host,
+                    string.IsNullOrWhiteSpace(proposal.Reason)
+                        ? "The Excel headers or destination changed. No values pasted."
+                        : proposal.Reason);
+            string promptBody=
                 "Match: "+item.Name+"\n"+proposal.Reason+
                 "\n\nPaste "+proposal.Writable+
                 " values into "+proposal.SheetName+"?\n"+
-                "Existing values and formulas stay protected. "+
-                "A workbook backup is made first; Excel is not auto-saved.",
+                (useOverwrite
+                    ? "Matched destination cells already have values and will be replaced (existing formulas stay protected). "
+                    : "Existing values and formulas stay protected. ")+
+                "A workbook backup is made first; Excel is not auto-saved.";
+            if(!DeskSpaceExcelClipboardV39.ConfirmModal(
                 "DeskSpace · Review header/value paste",
-                MessageBoxButton.YesNo,MessageBoxImage.Question)!=
-                MessageBoxResult.Yes)return;
+                promptBody,true))return;
             // The user approved a particular mapping and destination.
             // Excel or the saved mapping may change during the dialog.
             // A second, read-only COM preview MUST match every cell before
@@ -1277,28 +1306,26 @@ internal sealed class DeskSpaceDropShelfV15 : IDisposable
                 throw new InvalidOperationException(
                     "The mapping changed after review. Refresh suggestions.");
             var currentProposalV263=await DeskSpaceExcelWorkerV41.PreviewAsync(
-                currentMappingV263,false,false);
+                currentMappingV263,false,useOverwrite);
             if(!DeskSpaceExcelSuggestionReviewV263.SameTarget(
                 proposal,currentProposalV263))
                 throw new InvalidOperationException(
                     "Excel or the destination changed during review. Preview again.");
             var backup=await DeskSpaceExcelWorkerV41.ApplyAsync(
-                currentProposalV263,currentMappingV263,false);
-            MessageBox.Show(host,
-                "Value mapping applied. Review Excel and save manually.\n"+
-                "Safety backup: "+backup,"DeskSpace Excel",
-                MessageBoxButton.OK,MessageBoxImage.Information);
+                currentProposalV263,currentMappingV263,useOverwrite);
+            DeskSpaceExcelClipboardV39.ConfirmModal(
+                "DeskSpace Excel",
+                "Value mapping applied ("+currentProposalV263.Writable+" values pasted).\n"+
+                "Review Excel and save manually.\nSafety backup: "+backup,false);
             RefreshExcelSuggestionsV122();
         }
         catch(Exception ex)
         {
-            MessageBox.Show(host,
-                "Excel suggestion blocked. Recheck the active workbook, "+
-                "mapping and selected cells before trying again ("+
-                ex.GetType().Name+"). Nothing was automatically pasted.",
+            DeskSpaceExcelClipboardV39.ConfirmModal(
                 "DeskSpace Excel",
-                MessageBoxButton.OK,MessageBoxImage.Warning);
+                "Excel suggestion could not be pasted:\n"+ex.Message,false);
         }
+        finally{reviewingExcelV122=false;}
     }
     // Scan in the background. Do not block circle hover, dragging, or file drops.
     private async void RefreshRunningApps()
@@ -2001,6 +2028,7 @@ internal sealed class DeskSpaceDropShelfV15 : IDisposable
             recognizedFolderErrorV363=null;
         }
         DeskSpaceSmartContextDeckV280.Changed-=ContextChangedV280;
+        DeskSpaceExcelClipboardV39.BeforeModalDialog-=OnBeforeModalDialogV377;
         if(Views.Count==0)
         {
             DeskSpaceExcelClipboardV39.ClipsChanged-=OnClipsChangedV376;

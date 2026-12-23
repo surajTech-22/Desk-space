@@ -438,7 +438,7 @@ internal static class DeskSpaceModernHubV380
     internal static void ShowPinnedAppsSelector(Window? owner)
     {
         var win = DeskSpaceFluentBackdropV380.CreateModernWindow(
-            "DeskSpace · Pinned Apps & Compatible Files", 660, 490, owner);
+            "DeskSpace · Pinned Apps & Compatible Files", 720, 540, owner);
         var p = DeskSpaceDesignV283.Current;
 
         var root = new DockPanel { Margin = new Thickness(18) };
@@ -457,13 +457,7 @@ internal static class DeskSpaceModernHubV380
         DockPanel.SetDock(header, Dock.Top);
         root.Children.Add(header);
 
-        var footer = new StackPanel
-        {
-            Orientation = Orientation.Horizontal,
-            HorizontalAlignment = HorizontalAlignment.Right,
-            Margin = new Thickness(0, 12, 0, 0)
-        };
-        footer.Children.Add(DeskSpaceFluentBackdropV380.CreatePillButton("Browse Another App (.exe / .lnk)...", () =>
+        var browseBtn = DeskSpaceFluentBackdropV380.CreatePillButton("Browse Another App (.exe / .lnk)...", () =>
         {
             var dlg = new Microsoft.Win32.OpenFileDialog
             {
@@ -475,15 +469,14 @@ internal static class DeskSpaceModernHubV380
                 win.Close();
                 DeskSpacePinnedAppFilesV380.Show(owner, dlg.FileName);
             }
-        }, primary: true));
-        footer.Children.Add(new Border { Width = 8 });
-        footer.Children.Add(DeskSpaceFluentBackdropV380.CreatePillButton("Close", () => win.Close()));
-        DockPanel.SetDock(footer, Dock.Bottom);
-        root.Children.Add(footer);
+        }, primary: true);
+        var closeBtn = DeskSpaceFluentBackdropV380.CreatePillButton("Close", () => win.Close());
+        var footerBar = DeskSpaceFluentBackdropV380.CreateDockedActionBar(null, new UIElement[] { browseBtn, closeBtn }, p);
+        DockPanel.SetDock(footerBar, Dock.Bottom);
+        root.Children.Add(footerBar);
 
-        var scroller = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
         var stack = new StackPanel();
-        scroller.Content = stack;
+        var scroller = DeskSpaceFluentBackdropV380.CreateCardScrollViewer(stack);
         root.Children.Add(scroller);
 
         void RebuildPinnedCards()

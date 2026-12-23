@@ -844,12 +844,12 @@ internal static class DeskSpaceAutomationProV380
         var p = DeskSpaceDesignV283.Current;
         var win = DeskSpaceFluentBackdropV380.CreateModernWindow(
             "DeskSpace · Automation Pro & App Pins",
-            960,
-            660,
+            1040,
+            740,
             owner,
             transient: false);
-        win.MinWidth = 760;
-        win.MinHeight = 520;
+        win.MinWidth = 840;
+        win.MinHeight = 600;
 
         var store = LoadStore();
 
@@ -862,8 +862,10 @@ internal static class DeskSpaceAutomationProV380
             ItemContainerStyle = DeskSpaceExcelProV380.BuildTabItemStyle(p)
         };
 
-        var logList = new System.Windows.Controls.ListBox { Margin = new Thickness(0, 0, 0, 8) };
+        var logList = new System.Windows.Controls.ListBox();
         DeskSpaceDesignV283.Selection(logList, p);
+        TextBlock? logCountBadge = null;
+        Border? logEmptyOverlay = null;
 
         void RefreshLogs()
         {
@@ -873,11 +875,13 @@ internal static class DeskSpaceAutomationProV380
                 string icon = h.Success ? "OK" : "ERR";
                 logList.Items.Add($"[{icon}] {h.TimestampUtc.ToLocalTime():g}  ·  {h.RuleName}  —  {h.Summary}");
             }
+            if (logCountBadge != null) logCountBadge.Text = logList.Items.Count.ToString();
+            if (logEmptyOverlay != null) logEmptyOverlay.Visibility = logList.Items.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         }
 
         tabs.Items.Add(BuildRoutinesTab(p, store, RefreshLogs));
         tabs.Items.Add(BuildPinsTab(p, store, RefreshLogs));
-        tabs.Items.Add(BuildHistoryTab(p, logList, RefreshLogs));
+        tabs.Items.Add(BuildHistoryTab(p, logList, RefreshLogs, out logCountBadge, out logEmptyOverlay));
 
         RefreshLogs();
         win.Content = tabs;
@@ -891,38 +895,41 @@ internal static class DeskSpaceAutomationProV380
         Action refreshLogs)
     {
         var tab = new TabItem { Header = "Routines" };
-        var root = new DockPanel { Margin = new Thickness(10) };
+        var root = new DockPanel { Margin = new Thickness(14) };
 
         var status = new TextBlock
         {
             Text = "Build multi-step safe routines. Use Dry-Run to verify all steps before executing.",
             Foreground = DeskSpaceDesignV283.Solid(p.Muted),
             FontSize = 12,
-            TextWrapping = TextWrapping.Wrap,
-            Margin = new Thickness(0, 8, 0, 0)
+            TextWrapping = TextWrapping.Wrap
         };
-        DockPanel.SetDock(status, Dock.Bottom);
-        root.Children.Add(status);
 
-        var rulesList = new System.Windows.Controls.ListBox { Width = 260, Margin = new Thickness(0, 0, 12, 0) };
+        var rulesList = new System.Windows.Controls.ListBox();
         DeskSpaceDesignV283.Selection(rulesList, p);
-        DockPanel.SetDock(rulesList, Dock.Left);
-        root.Children.Add(rulesList);
+        ScrollViewer.SetHorizontalScrollBarVisibility(rulesList, ScrollBarVisibility.Disabled);
 
         var nameBox = new WpfTextBox();
         DeskSpaceDesignV283.Input(nameBox, p);
         DeskSpaceFluentBackdropV380.AttachPlaceholder(nameBox, "e.g. Morning Accounting Setup");
-        var enabledCheck = new WpfCheckBox { Content = "Enabled", IsChecked = true, Foreground = DeskSpaceDesignV283.Solid(p.Text), Margin = new Thickness(0, 2, 0, 8) };
-        var triggerTypeCombo = new WpfComboBox { ItemsSource = SupportedTriggerTypes, SelectedIndex = 0, Width = 170, Margin = new Thickness(0, 0, 8, 0) };
-        var triggerValBox = new WpfTextBox { MinWidth = 260 };
+        var enabledCheck = new WpfCheckBox
+        {
+            Content = "Enabled",
+            IsChecked = true,
+            Foreground = DeskSpaceDesignV283.Solid(p.Text),
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(4, 6, 0, 0)
+        };
+        var triggerTypeCombo = new WpfComboBox { ItemsSource = SupportedTriggerTypes, SelectedIndex = 0, HorizontalAlignment = HorizontalAlignment.Stretch };
+        var triggerValBox = new WpfTextBox { HorizontalAlignment = HorizontalAlignment.Stretch };
         DeskSpaceDesignV283.Input(triggerValBox, p);
 
         var triggerHelp = new TextBlock
         {
             Foreground = DeskSpaceDesignV283.Solid(p.Muted),
-            FontSize = 11,
+            FontSize = 11.5,
             TextWrapping = TextWrapping.Wrap,
-            Margin = new Thickness(0, 0, 0, 10)
+            Margin = new Thickness(0, 0, 0, 12)
         };
 
         void SyncTriggerUi()
@@ -936,19 +943,19 @@ internal static class DeskSpaceAutomationProV380
         triggerTypeCombo.SelectionChanged += (_, _) => SyncTriggerUi();
         SyncTriggerUi();
 
-        var actionKindCombo = new WpfComboBox { ItemsSource = SupportedActionKinds, SelectedIndex = 0, Width = 190, Margin = new Thickness(0, 0, 8, 0) };
-        var actionTargetBox = new WpfTextBox { MinWidth = 240, Margin = new Thickness(0, 0, 8, 0) };
+        var actionKindCombo = new WpfComboBox { ItemsSource = SupportedActionKinds, SelectedIndex = 0, HorizontalAlignment = HorizontalAlignment.Stretch };
+        var actionTargetBox = new WpfTextBox { HorizontalAlignment = HorizontalAlignment.Stretch };
         DeskSpaceDesignV283.Input(actionTargetBox, p);
-        var actionLabelBox = new WpfTextBox { MinWidth = 150, Margin = new Thickness(0, 0, 8, 0) };
+        var actionLabelBox = new WpfTextBox { HorizontalAlignment = HorizontalAlignment.Stretch };
         DeskSpaceDesignV283.Input(actionLabelBox, p);
         DeskSpaceFluentBackdropV380.AttachPlaceholder(actionLabelBox, "Optional friendly label");
 
         var actionHelp = new TextBlock
         {
             Foreground = DeskSpaceDesignV283.Solid(p.Muted),
-            FontSize = 11,
+            FontSize = 11.5,
             TextWrapping = TextWrapping.Wrap,
-            Margin = new Thickness(0, 2, 0, 6)
+            Margin = new Thickness(0, 0, 0, 8)
         };
 
         System.Windows.Controls.Button? browseTargetBtn = null;
@@ -965,28 +972,58 @@ internal static class DeskSpaceAutomationProV380
             }
         }
 
-        var stepsList = new System.Windows.Controls.ListBox { Height = 120, Margin = new Thickness(0, 0, 0, 8) };
+        var stepsList = new System.Windows.Controls.ListBox { Height = 124, Margin = new Thickness(0, 0, 0, 10) };
         DeskSpaceDesignV283.Selection(stepsList, p);
+        ScrollViewer.SetHorizontalScrollBarVisibility(stepsList, ScrollBarVisibility.Disabled);
 
         var dryRunBox = new WpfTextBox
         {
             IsReadOnly = true,
             AcceptsReturn = true,
             TextWrapping = TextWrapping.Wrap,
-            Height = 120,
+            Height = 116,
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-            FontFamily = new System.Windows.Media.FontFamily("Consolas, Segoe UI")
+            FontFamily = new System.Windows.Media.FontFamily("Consolas, Cascadia Mono, Segoe UI")
         };
         DeskSpaceDesignV283.Input(dryRunBox, p);
+        DeskSpaceFluentBackdropV380.AttachPlaceholder(dryRunBox, "Click 'Preview Dry-Run' to inspect validated steps before running.");
 
         var draftActions = new List<RoutineActionV380>();
         Guid? editingId = null;
+
+        var newBtn = DeskSpaceFluentBackdropV380.CreatePillButton("+ New", () =>
+        {
+            editingId = null;
+            rulesList.SelectedIndex = -1;
+            nameBox.Text = "";
+            enabledCheck.IsChecked = true;
+            triggerTypeCombo.SelectedIndex = 0;
+            triggerValBox.Text = "";
+            draftActions.Clear();
+            stepsList.Items.Clear();
+            dryRunBox.Text = "";
+            SyncTriggerUi();
+            status.Text = "Started a new routine draft.";
+        }, false, "Start a new routine");
+
+        var rulesPanel = DeskSpaceFluentBackdropV380.CreateListPanel(
+            "Routines",
+            rulesList,
+            "No routines yet. Click + New to create one.",
+            out var rulesCountBadge,
+            out var rulesEmptyOverlay,
+            p,
+            newBtn);
+        rulesPanel.Width = 270;
+        rulesPanel.Margin = new Thickness(0, 0, 12, 0);
 
         void RefreshRulesList()
         {
             rulesList.Items.Clear();
             foreach (var r in store.Rules)
                 rulesList.Items.Add($"{(r.Enabled ? "●" : "○")} {r.Name} ({r.Actions.Count})");
+            rulesCountBadge.Text = store.Rules.Count.ToString();
+            rulesEmptyOverlay.Visibility = store.Rules.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         }
 
         void RefreshDraftSteps()
@@ -1023,32 +1060,85 @@ internal static class DeskSpaceAutomationProV380
             SyncTriggerUi();
         };
 
+        var saveBtn = DeskSpaceFluentBackdropV380.CreatePillButton("Save Routine", () =>
+        {
+            var rule = BuildDraftRule();
+            int existingIdx = store.Rules.FindIndex(x => x.Id == rule.Id);
+            if (existingIdx >= 0)
+                store.Rules[existingIdx] = rule;
+            else
+                store.Rules.Add(rule);
+            editingId = rule.Id;
+            SaveStore(store);
+            RefreshRulesList();
+            status.Text = $"Saved routine '{rule.Name}'.";
+        }, false, "Persist routine to routines-v380.json");
+
+        var dryBtn = DeskSpaceFluentBackdropV380.CreatePillButton("Preview Dry-Run", () =>
+        {
+            var rule = BuildDraftRule();
+            dryRunBox.Text = BuildDryRunSummary(rule);
+            status.Text = "Dry-run preview updated (zero side effects).";
+        }, false, "Inspect all steps without executing anything");
+
+        var runNowBtn = DeskSpaceFluentBackdropV380.CreatePillButton("Run Now", async () =>
+        {
+            var rule = BuildDraftRule();
+            dryRunBox.Text = BuildDryRunSummary(rule);
+            string result = await ExecuteAsync(rule, forceEvenIfDisabled: true);
+            status.Text = "Execution: " + result;
+            refreshLogs();
+        }, true, "Validate and execute routine now");
+
+        var delBtn = DeskSpaceFluentBackdropV380.CreatePillButton("Delete", () =>
+        {
+            int idx = rulesList.SelectedIndex;
+            if (idx < 0 || idx >= store.Rules.Count)
+                return;
+            store.Rules.RemoveAt(idx);
+            SaveStore(store);
+            editingId = null;
+            RefreshRulesList();
+            status.Text = "Deleted routine.";
+        }, false, "Delete selected routine");
+
+        var bottomBar = DeskSpaceFluentBackdropV380.CreateDockedActionBar(
+            status,
+            new UIElement[] { delBtn, dryBtn, saveBtn, runNowBtn },
+            p);
+        bottomBar.Margin = new Thickness(0, 12, 0, 0);
+        DockPanel.SetDock(bottomBar, Dock.Bottom);
+        root.Children.Add(bottomBar);
+
+        DockPanel.SetDock(rulesPanel, Dock.Left);
+        root.Children.Add(rulesPanel);
+
         var editor = new StackPanel();
         editor.Children.Add(DeskSpaceFluentBackdropV380.CreateSectionHeader("Routine Editor", p));
-        editor.Children.Add(DeskSpaceFluentBackdropV380.CreateLabeledField("Routine Name", nameBox, p, 6));
-        editor.Children.Add(enabledCheck);
+        editor.Children.Add(DeskSpaceFluentBackdropV380.CreateFormGrid(
+            ("Routine Name", nameBox, new GridLength(1, GridUnitType.Star)),
+            ("Status", enabledCheck, GridLength.Auto)));
 
-        var trigRow = new WrapPanel { Orientation = WpfOrientation.Horizontal, Margin = new Thickness(0, 0, 0, 4) };
-        trigRow.Children.Add(DeskSpaceFluentBackdropV380.CreateLabeledField("Trigger", triggerTypeCombo, p, 2));
-        trigRow.Children.Add(DeskSpaceFluentBackdropV380.CreateLabeledField("Trigger Value", triggerValBox, p, 2));
-        editor.Children.Add(trigRow);
+        editor.Children.Add(DeskSpaceFluentBackdropV380.CreateFormGrid(
+            12,
+            4,
+            ("Trigger", triggerTypeCombo, new GridLength(1, GridUnitType.Star)),
+            ("Trigger Value", triggerValBox, new GridLength(2, GridUnitType.Star))));
         editor.Children.Add(triggerHelp);
 
         editor.Children.Add(DeskSpaceFluentBackdropV380.CreateSectionHeader("Add Action Step", p));
-        var actFields = new WrapPanel { Orientation = WpfOrientation.Horizontal, Margin = new Thickness(0, 0, 0, 4) };
-        actFields.Children.Add(DeskSpaceFluentBackdropV380.CreateLabeledField("Action", actionKindCombo, p, 2));
-        actFields.Children.Add(DeskSpaceFluentBackdropV380.CreateLabeledField("Target (Required)", actionTargetBox, p, 2));
-        actFields.Children.Add(DeskSpaceFluentBackdropV380.CreateLabeledField("Label (Optional)", actionLabelBox, p, 2));
-        editor.Children.Add(actFields);
+        editor.Children.Add(DeskSpaceFluentBackdropV380.CreateFormGrid(
+            12,
+            8,
+            ("Action", actionKindCombo, new GridLength(1.2, GridUnitType.Star)),
+            ("Target (Required)", actionTargetBox, new GridLength(2, GridUnitType.Star))));
 
         browseTargetBtn = DeskSpaceFluentBackdropV380.CreatePillButton("Pick Layout…", () =>
             OpenTargetPicker(actionKindCombo.SelectedItem as string ?? "", actionTargetBox, browseTargetBtn!, status),
             false, "Browse file/app or pick saved window layout");
-        browseTargetBtn.Margin = new Thickness(0, 0, 6, 0);
         actionKindCombo.SelectionChanged += (_, _) => SyncActionUi();
         SyncActionUi();
 
-        var actBtns = new WrapPanel { Orientation = WpfOrientation.Horizontal, Margin = new Thickness(0, 0, 0, 6) };
         var addStepBtn = DeskSpaceFluentBackdropV380.CreatePillButton("Add Step", () =>
         {
             var act = new RoutineActionV380(
@@ -1064,7 +1154,6 @@ internal static class DeskSpaceAutomationProV380
             RefreshDraftSteps();
             status.Text = "Added validated step: " + reason;
         }, false, "Validate and append action step");
-        addStepBtn.Margin = new Thickness(0, 0, 6, 0);
 
         var remStepBtn = DeskSpaceFluentBackdropV380.CreatePillButton("Remove Step", () =>
         {
@@ -1076,88 +1165,27 @@ internal static class DeskSpaceAutomationProV380
             }
         }, false, "Remove selected step");
 
-        actBtns.Children.Add(browseTargetBtn);
-        actBtns.Children.Add(addStepBtn);
-        actBtns.Children.Add(remStepBtn);
-        editor.Children.Add(actBtns);
+        var stepButtonsPanel = new StackPanel { Orientation = WpfOrientation.Horizontal, VerticalAlignment = VerticalAlignment.Bottom };
+        browseTargetBtn.Margin = new Thickness(0, 0, 8, 0);
+        addStepBtn.Margin = new Thickness(0, 0, 8, 0);
+        stepButtonsPanel.Children.Add(browseTargetBtn);
+        stepButtonsPanel.Children.Add(addStepBtn);
+        stepButtonsPanel.Children.Add(remStepBtn);
+
+        editor.Children.Add(DeskSpaceFluentBackdropV380.CreateFormGrid(
+            12,
+            4,
+            ("Label (Optional)", actionLabelBox, new GridLength(1, GridUnitType.Star)),
+            ("", stepButtonsPanel, GridLength.Auto)));
         editor.Children.Add(actionHelp);
         editor.Children.Add(stepsList);
 
-        var ruleBtns = new WrapPanel { Orientation = WpfOrientation.Horizontal, Margin = new Thickness(0, 0, 0, 8) };
-        var newBtn = DeskSpaceFluentBackdropV380.CreatePillButton("New", () =>
-        {
-            editingId = null;
-            nameBox.Text = "New Routine";
-            enabledCheck.IsChecked = true;
-            triggerValBox.Text = "";
-            draftActions.Clear();
-            RefreshDraftSteps();
-            dryRunBox.Text = "";
-        }, false, "Start a new routine");
-        newBtn.Margin = new Thickness(0, 0, 6, 4);
-
-        var saveBtn = DeskSpaceFluentBackdropV380.CreatePillButton("Save Routine", () =>
-        {
-            var rule = BuildDraftRule();
-            int existingIdx = store.Rules.FindIndex(x => x.Id == rule.Id);
-            if (existingIdx >= 0)
-                store.Rules[existingIdx] = rule;
-            else
-                store.Rules.Add(rule);
-            editingId = rule.Id;
-            SaveStore(store);
-            RefreshRulesList();
-            status.Text = $"Saved routine '{rule.Name}'.";
-        }, false, "Persist routine to routines-v380.json");
-        saveBtn.Margin = new Thickness(0, 0, 6, 4);
-
-        var dryBtn = DeskSpaceFluentBackdropV380.CreatePillButton("Preview Dry-Run", () =>
-        {
-            var rule = BuildDraftRule();
-            dryRunBox.Text = BuildDryRunSummary(rule);
-            status.Text = "Dry-run preview updated (zero side effects).";
-        }, false, "Inspect all steps without executing anything");
-        dryBtn.Margin = new Thickness(0, 0, 6, 4);
-
-        var runNowBtn = DeskSpaceFluentBackdropV380.CreatePillButton("Run Now", async () =>
-        {
-            var rule = BuildDraftRule();
-            dryRunBox.Text = BuildDryRunSummary(rule);
-            string result = await ExecuteAsync(rule, forceEvenIfDisabled: true);
-            status.Text = "Execution: " + result;
-            refreshLogs();
-        }, true, "Validate and execute routine now");
-        runNowBtn.Margin = new Thickness(0, 0, 6, 4);
-
-        var delBtn = DeskSpaceFluentBackdropV380.CreatePillButton("Delete", () =>
-        {
-            int idx = rulesList.SelectedIndex;
-            if (idx < 0 || idx >= store.Rules.Count)
-                return;
-            store.Rules.RemoveAt(idx);
-            SaveStore(store);
-            editingId = null;
-            RefreshRulesList();
-            status.Text = "Deleted routine.";
-        }, false, "Delete selected routine");
-        delBtn.Margin = new Thickness(0, 0, 6, 4);
-
-        ruleBtns.Children.Add(newBtn);
-        ruleBtns.Children.Add(saveBtn);
-        ruleBtns.Children.Add(dryBtn);
-        ruleBtns.Children.Add(runNowBtn);
-        ruleBtns.Children.Add(delBtn);
-
-        editor.Children.Add(ruleBtns);
         editor.Children.Add(DeskSpaceFluentBackdropV380.CreateSectionHeader("Dry-Run Summary", p));
         editor.Children.Add(dryRunBox);
 
         RefreshRulesList();
-        root.Children.Add(new ScrollViewer
-        {
-            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-            Content = DeskSpaceFluentBackdropV380.CreateCard(editor, p)
-        });
+        root.Children.Add(DeskSpaceFluentBackdropV380.CreateCardScrollViewer(
+            DeskSpaceFluentBackdropV380.CreateCard(editor, p)));
 
         tab.Content = root;
         return tab;
@@ -1169,20 +1197,29 @@ internal static class DeskSpaceAutomationProV380
         Action refreshLogs)
     {
         var tab = new TabItem { Header = "Per-App Quick Pins" };
-        var stack = new StackPanel { Margin = new Thickness(12) };
+        var root = new DockPanel { Margin = new Thickness(14) };
 
         string[] categories = { "Coding", "Accounting", "Meetings", "Design", "Excel", "Documents", "Browser", "Files", "Media", "Other" };
-        var catCombo = new WpfComboBox { ItemsSource = categories, SelectedIndex = 0, Width = 140, Margin = new Thickness(0, 0, 8, 0) };
-        var labelBox = new WpfTextBox { Width = 175, Margin = new Thickness(0, 0, 8, 0), ToolTip = "Button label" };
+        var catCombo = new WpfComboBox { ItemsSource = categories, SelectedIndex = 0, HorizontalAlignment = HorizontalAlignment.Stretch };
+        var labelBox = new WpfTextBox { ToolTip = "Button label", HorizontalAlignment = HorizontalAlignment.Stretch };
         DeskSpaceDesignV283.Input(labelBox, p);
         DeskSpaceFluentBackdropV380.AttachPlaceholder(labelBox, "e.g. Focus 25m");
-        var kindCombo = new WpfComboBox { ItemsSource = SupportedActionKinds, SelectedIndex = 1, Width = 185, Margin = new Thickness(0, 0, 8, 0) };
-        var targetBox = new WpfTextBox { MinWidth = 220, Text = "25", Margin = new Thickness(0, 0, 8, 0), ToolTip = "Target value" };
+        var kindCombo = new WpfComboBox { ItemsSource = SupportedActionKinds, SelectedIndex = 1, HorizontalAlignment = HorizontalAlignment.Stretch };
+        var targetBox = new WpfTextBox { Text = "25", ToolTip = "Target value", HorizontalAlignment = HorizontalAlignment.Stretch };
         DeskSpaceDesignV283.Input(targetBox, p);
 
-        var pinsList = new System.Windows.Controls.ListBox { Height = 230, Margin = new Thickness(0, 8, 0, 8) };
+        var pinsList = new System.Windows.Controls.ListBox();
         DeskSpaceDesignV283.Selection(pinsList, p);
-        var status = new TextBlock { Foreground = DeskSpaceDesignV283.Solid(p.Muted), TextWrapping = TextWrapping.Wrap, Text = "Pin quick actions for Coding, Accounting, Meetings, Design, and other app categories." };
+        ScrollViewer.SetHorizontalScrollBarVisibility(pinsList, ScrollBarVisibility.Disabled);
+        var status = new TextBlock { Foreground = DeskSpaceDesignV283.Solid(p.Muted), FontSize = 12, TextWrapping = TextWrapping.Wrap, Text = "Pin quick actions for Coding, Accounting, Meetings, Design, and other app categories." };
+
+        var pinsPanel = DeskSpaceFluentBackdropV380.CreateListPanel(
+            "Saved App Pins",
+            pinsList,
+            "No per-app quick pins saved yet.",
+            out var pinsCountBadge,
+            out var pinsEmptyOverlay,
+            p);
 
         System.Windows.Controls.Button? browsePinBtn = null;
         void SyncPinUi()
@@ -1203,19 +1240,13 @@ internal static class DeskSpaceAutomationProV380
             pinsList.Items.Clear();
             foreach (var pin in store.Pins)
                 pinsList.Items.Add($"[{pin.AppCategory}] {pin.Label}  —  {pin.ActionKind}({pin.Target})");
+            pinsCountBadge.Text = store.Pins.Count.ToString();
+            pinsEmptyOverlay.Visibility = store.Pins.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         }
 
-        var row = new WrapPanel { Orientation = WpfOrientation.Horizontal, Margin = new Thickness(0, 0, 0, 8) };
-        row.Children.Add(DeskSpaceFluentBackdropV380.CreateLabeledField("App Category", catCombo, p, 4));
-        row.Children.Add(DeskSpaceFluentBackdropV380.CreateLabeledField("Pin Label", labelBox, p, 4));
-        row.Children.Add(DeskSpaceFluentBackdropV380.CreateLabeledField("Action", kindCombo, p, 4));
-        row.Children.Add(DeskSpaceFluentBackdropV380.CreateLabeledField("Target (Required)", targetBox, p, 4));
-
-        var btns = new WrapPanel { Orientation = WpfOrientation.Horizontal };
         browsePinBtn = DeskSpaceFluentBackdropV380.CreatePillButton("Browse…", () =>
             OpenTargetPicker(kindCombo.SelectedItem as string ?? "", targetBox, browsePinBtn!, status),
             false, "Browse file/app or pick saved window layout");
-        browsePinBtn.Margin = new Thickness(0, 0, 8, 4);
         kindCombo.SelectionChanged += (_, _) => SyncPinUi();
         SyncPinUi();
 
@@ -1235,7 +1266,6 @@ internal static class DeskSpaceAutomationProV380
             RefreshPins();
             status.Text = $"Added pin '{lbl}' for {cat}.";
         }, true, "Validate and save quick pin");
-        addPinBtn.Margin = new Thickness(0, 0, 8, 4);
 
         var runPinBtn = DeskSpaceFluentBackdropV380.CreatePillButton("Run Selected Pin", async () =>
         {
@@ -1253,7 +1283,6 @@ internal static class DeskSpaceAutomationProV380
             status.Text = await ExecuteAsync(rule, forceEvenIfDisabled: true);
             refreshLogs();
         }, false, "Execute selected quick pin");
-        runPinBtn.Margin = new Thickness(0, 0, 8, 4);
 
         var removePinBtn = DeskSpaceFluentBackdropV380.CreatePillButton("Remove Selected", () =>
         {
@@ -1265,42 +1294,57 @@ internal static class DeskSpaceAutomationProV380
             RefreshPins();
             status.Text = "Removed quick pin.";
         }, false, "Delete selected quick pin");
-        removePinBtn.Margin = new Thickness(0, 0, 8, 4);
 
-        btns.Children.Add(addPinBtn);
-        btns.Children.Add(browsePinBtn);
-        btns.Children.Add(runPinBtn);
-        btns.Children.Add(removePinBtn);
+        var formStack = new StackPanel();
+        formStack.Children.Add(DeskSpaceFluentBackdropV380.CreateSectionHeader("Per-App Category Quick Pins", p));
+        formStack.Children.Add(DeskSpaceFluentBackdropV380.CreateFormGrid(
+            ("App Category", catCombo, new GridLength(1, GridUnitType.Star)),
+            ("Pin Label", labelBox, new GridLength(1.4, GridUnitType.Star))));
+        formStack.Children.Add(DeskSpaceFluentBackdropV380.CreateFormGrid(
+            12,
+            0,
+            ("Action", kindCombo, new GridLength(1, GridUnitType.Star)),
+            ("Target (Required)", targetBox, new GridLength(1.4, GridUnitType.Star))));
+        var formCard = DeskSpaceFluentBackdropV380.CreateCard(formStack, p);
+        formCard.Margin = new Thickness(0, 0, 0, 12);
+        DockPanel.SetDock(formCard, Dock.Top);
+        root.Children.Add(formCard);
 
-        stack.Children.Add(DeskSpaceFluentBackdropV380.CreateSectionHeader("Per-App Category Quick Pins", p));
-        stack.Children.Add(row);
-        stack.Children.Add(btns);
-        stack.Children.Add(pinsList);
-        stack.Children.Add(status);
+        var bottomBar = DeskSpaceFluentBackdropV380.CreateDockedActionBar(
+            status,
+            new UIElement[] { browsePinBtn, removePinBtn, runPinBtn, addPinBtn },
+            p);
+        bottomBar.Margin = new Thickness(0, 12, 0, 0);
+        DockPanel.SetDock(bottomBar, Dock.Bottom);
+        root.Children.Add(bottomBar);
+
+        root.Children.Add(pinsPanel);
 
         RefreshPins();
-        tab.Content = new ScrollViewer
-        {
-            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-            Content = DeskSpaceFluentBackdropV380.CreateCard(stack, p)
-        };
+        tab.Content = root;
         return tab;
     }
 
     private static TabItem BuildHistoryTab(
         DeskSpaceDesignV283.Palette p,
         System.Windows.Controls.ListBox logList,
-        Action refreshLogs)
+        Action refreshLogs,
+        out TextBlock countBadge,
+        out Border emptyOverlay)
     {
         var tab = new TabItem { Header = "Execution Log" };
-        var dock = new DockPanel { Margin = new Thickness(12) };
+        var dock = new DockPanel { Margin = new Thickness(14) };
 
-        var btnRow = new StackPanel { Orientation = WpfOrientation.Horizontal, Margin = new Thickness(0, 0, 0, 8) };
         var refreshBtn = DeskSpaceFluentBackdropV380.CreatePillButton("Refresh", refreshLogs, false, "Reload recent execution entries");
-        btnRow.Children.Add(refreshBtn);
-        DockPanel.SetDock(btnRow, Dock.Top);
-        dock.Children.Add(btnRow);
-        dock.Children.Add(DeskSpaceFluentBackdropV380.CreateCard(logList, p));
+        var listCard = DeskSpaceFluentBackdropV380.CreateListPanel(
+            "Recent Executions",
+            logList,
+            "No routine executions recorded yet.",
+            out countBadge,
+            out emptyOverlay,
+            p,
+            refreshBtn);
+        dock.Children.Add(listCard);
 
         tab.Content = dock;
         return tab;

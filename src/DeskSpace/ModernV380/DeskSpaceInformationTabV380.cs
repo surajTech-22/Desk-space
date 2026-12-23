@@ -3399,12 +3399,12 @@ internal static class DeskSpaceInformationTabV380
             var root = new DockPanel { Margin = new Thickness(18) };
             host.Children.Add(root);
 
-            // --- Header Card ---
-            var headerDock = new DockPanel { LastChildFill = true };
-            var headerActions = new StackPanel
+            // --- Header Card (2-row responsive: title/subtitle on top, wrapping actions below) ---
+            var headerStack = new StackPanel();
+            var headerActions = new WrapPanel
             {
                 Orientation = Orientation.Horizontal,
-                VerticalAlignment = VerticalAlignment.Center
+                Margin = new Thickness(0, 10, 0, 0)
             };
 
             void StartNewEditor()
@@ -3464,7 +3464,7 @@ internal static class DeskSpaceInformationTabV380
                 },
                 primary: !showAppInfoView,
                 tooltip: "View and edit saved Information collections & Security Vault PW rows");
-            modeCollectionsBtn.Margin = new Thickness(0, 0, 8, 0);
+            modeCollectionsBtn.Margin = new Thickness(0, 0, 8, 6);
             headerActions.Children.Add(modeCollectionsBtn);
 
             var modeAppInfoBtn = DeskSpaceFluentBackdropV380.CreatePillButton(
@@ -3486,12 +3486,12 @@ internal static class DeskSpaceInformationTabV380
                 },
                 primary: showAppInfoView,
                 tooltip: "Select an application to inspect inside-file Header → Value fields (Winman GST, Winman CA-ERP, Tally, Excel)");
-            modeAppInfoBtn.Margin = new Thickness(0, 0, 8, 0);
+            modeAppInfoBtn.Margin = new Thickness(0, 0, 8, 6);
             headerActions.Children.Add(modeAppInfoBtn);
 
             var newBtn = DeskSpaceFluentBackdropV380.CreatePillButton("+ New Collection", StartNewEditor, primary: false,
                 "Create a new Information collection (synced immediately with the Donut arc)");
-            newBtn.Margin = new Thickness(0, 0, 8, 0);
+            newBtn.Margin = new Thickness(0, 0, 8, 6);
             headerActions.Children.Add(newBtn);
 
             var vaultBtn = DeskSpaceFluentBackdropV380.CreatePillButton(
@@ -3515,17 +3515,15 @@ internal static class DeskSpaceInformationTabV380
                 },
                 primary: false,
                 tooltip: "Unlock or lock the encrypted AES-256-GCM Security Vault for PW rows");
-            vaultBtn.Margin = new Thickness(0, 0, 8, 0);
+            vaultBtn.Margin = new Thickness(0, 0, 8, 6);
             headerActions.Children.Add(vaultBtn);
 
             var refreshBtn = DeskSpaceFluentBackdropV380.CreatePillButton("Refresh", () => ReloadNow(showToast: true),
                 primary: false, tooltip: "Reload information collections or re-scan application files");
+            refreshBtn.Margin = new Thickness(0, 0, 0, 6);
             headerActions.Children.Add(refreshBtn);
 
-            DockPanel.SetDock(headerActions, Dock.Right);
-            headerDock.Children.Add(headerActions);
-
-            var headerTitleStack = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+            var headerTitleStack = new StackPanel();
             headerTitleStack.Children.Add(new TextBlock
             {
                 Text = showAppInfoView
@@ -3533,7 +3531,8 @@ internal static class DeskSpaceInformationTabV380
                     : "Information Collections",
                 FontSize = 20,
                 FontWeight = FontWeights.Bold,
-                Foreground = DeskSpaceDesignV283.Solid(p.Text)
+                Foreground = DeskSpaceDesignV283.Solid(p.Text),
+                TextWrapping = TextWrapping.Wrap
             });
             headerTitleStack.Children.Add(new TextBlock
             {
@@ -3543,12 +3542,13 @@ internal static class DeskSpaceInformationTabV380
                 FontSize = 12,
                 Foreground = DeskSpaceDesignV283.Solid(p.Muted),
                 Margin = new Thickness(0, 2, 0, 0),
-                TextTrimming = TextTrimming.CharacterEllipsis
+                TextWrapping = TextWrapping.Wrap
             });
-            headerDock.Children.Add(headerTitleStack);
+            headerStack.Children.Add(headerTitleStack);
+            headerStack.Children.Add(headerActions);
 
-            var headerCard = DeskSpaceFluentBackdropV380.CreateCard(headerDock, p);
-            headerCard.Padding = new Thickness(16, 13, 16, 13);
+            var headerCard = DeskSpaceFluentBackdropV380.CreateCard(headerStack, p);
+            headerCard.Padding = new Thickness(16, 13, 16, 10);
             headerCard.Margin = new Thickness(0, 0, 0, 12);
             DockPanel.SetDock(headerCard, Dock.Top);
             root.Children.Add(headerCard);
@@ -3584,14 +3584,9 @@ internal static class DeskSpaceInformationTabV380
                 var pwInput = new PasswordBox
                 {
                     MinWidth = 220,
-                    Height = 32,
-                    Padding = new Thickness(8, 5, 8, 5),
-                    Background = DeskSpaceDesignV283.Solid(DeskSpaceDesignV283.InputBg(p)),
-                    Foreground = DeskSpaceDesignV283.Solid(p.Text),
-                    BorderBrush = DeskSpaceDesignV283.Solid(p.Border),
-                    BorderThickness = new Thickness(1),
                     Margin = new Thickness(0, 0, 8, 0)
                 };
+                DeskSpaceDesignV283.PasswordInput(pwInput, p);
                 AutomationProperties.SetName(pwInput, "Security Vault master password");
 
                 void DoUnlock()
@@ -3855,6 +3850,7 @@ internal static class DeskSpaceInformationTabV380
                 ToolTip = "Filter collections by name, label or value"
             };
             DeskSpaceDesignV283.Input(searchBox, p);
+            DeskSpaceFluentBackdropV380.AttachPlaceholder(searchBox, "Filter collections by name, label, or value…");
             AutomationProperties.SetName(searchBox, "Filter information collections");
             DockPanel.SetDock(searchBox, Dock.Top);
             leftDock.Children.Add(searchBox);
@@ -3862,11 +3858,27 @@ internal static class DeskSpaceInformationTabV380
             var listBox = new ListBox
             {
                 HorizontalContentAlignment = HorizontalAlignment.Stretch,
-                Padding = new Thickness(4)
+                BorderThickness = new Thickness(0),
+                Background = Brushes.Transparent
             };
             DeskSpaceDesignV283.Selection(listBox, p);
             AutomationProperties.SetName(listBox, "Saved information collections");
-            leftDock.Children.Add(listBox);
+            var emptyListLabel = new TextBlock
+            {
+                Text = "No matching collections.",
+                Foreground = DeskSpaceDesignV283.Solid(p.Muted),
+                FontSize = 12,
+                TextWrapping = TextWrapping.Wrap,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+                IsHitTestVisible = false,
+                Margin = new Thickness(12),
+                Visibility = Visibility.Collapsed
+            };
+            var listOverlayGrid = new Grid();
+            listOverlayGrid.Children.Add(listBox);
+            listOverlayGrid.Children.Add(emptyListLabel);
+            leftDock.Children.Add(listOverlayGrid);
 
             void PopulateCollectionList()
             {
@@ -3880,6 +3892,8 @@ internal static class DeskSpaceInformationTabV380
                             r.Label.Contains(q, StringComparison.OrdinalIgnoreCase) ||
                             (r.VaultId == null && r.Value.Contains(q, StringComparison.OrdinalIgnoreCase))))
                     .ToList();
+                emptyListLabel.Text = all.Count == 0 ? "No saved collections yet." : "No collections match your filter.";
+                emptyListLabel.Visibility = filtered.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
 
                 ListBoxItem? matchingLbi = null;
                 foreach (var col in filtered)
@@ -3951,10 +3965,12 @@ internal static class DeskSpaceInformationTabV380
             bodyGrid.Children.Add(leftCard);
 
             // RIGHT PANE: Detail View or Editor
+            var rightDock = new DockPanel { LastChildFill = true };
             var rightScroller = new ScrollViewer
             {
                 VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-                HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+                Padding = new Thickness(0, 0, 6, 4)
             };
             var rightContent = new StackPanel();
             rightScroller.Content = rightContent;
@@ -3986,6 +4002,7 @@ internal static class DeskSpaceInformationTabV380
                     ToolTip = "Name shown on the Donut slice and collection list"
                 };
                 DeskSpaceDesignV283.Input(titleBox, p);
+                DeskSpaceFluentBackdropV380.AttachPlaceholder(titleBox, "e.g. GST Portal · Client Name");
                 titleBox.TextChanged += (_, _) => editorTitle = titleBox.Text;
                 rightContent.Children.Add(titleBox);
 
@@ -4002,7 +4019,7 @@ internal static class DeskSpaceInformationTabV380
                 {
                     var rowState = editorRows[rIdx];
                     var rowGrid = new Grid { Margin = new Thickness(0, 0, 0, 8) };
-                    rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(95) });
+                    rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(108) });
                     rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
                     rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
@@ -4010,10 +4027,8 @@ internal static class DeskSpaceInformationTabV380
                     {
                         ItemsSource = new[] { "UI", "PW", "Other" },
                         SelectedItem = rowState.Type,
-                        Height = 33,
                         Margin = new Thickness(0, 0, 8, 0),
-                        VerticalAlignment = VerticalAlignment.Top,
-                        Foreground = DeskSpaceDesignV283.Solid(p.HighContrast ? p.Text : Color.FromRgb(15, 23, 42))
+                        VerticalAlignment = VerticalAlignment.Top
                     };
                     Grid.SetColumn(typeCombo, 0);
                     rowGrid.Children.Add(typeCombo);
@@ -4027,6 +4042,7 @@ internal static class DeskSpaceInformationTabV380
                         ToolTip = "Custom field label (e.g. Email, GSTIN, Client ID)"
                     };
                     DeskSpaceDesignV283.Input(customBox, p);
+                    DeskSpaceFluentBackdropV380.AttachPlaceholder(customBox, "Label (e.g. GSTIN, Email, Portal ID)");
                     customBox.TextChanged += (_, _) => rowState.CustomLabel = customBox.Text;
 
                     var valBox = new TextBox
@@ -4036,21 +4052,17 @@ internal static class DeskSpaceInformationTabV380
                         ToolTip = "Field value"
                     };
                     DeskSpaceDesignV283.Input(valBox, p);
+                    DeskSpaceFluentBackdropV380.AttachPlaceholder(valBox, "Field value");
                     valBox.TextChanged += (_, _) => rowState.Value = valBox.Text;
 
                     var pwBox = new PasswordBox
                     {
-                        Height = 33,
-                        Padding = new Thickness(9, 6, 9, 6),
-                        Background = DeskSpaceDesignV283.Solid(DeskSpaceDesignV283.InputBg(p)),
-                        Foreground = DeskSpaceDesignV283.Solid(p.Text),
-                        BorderBrush = DeskSpaceDesignV283.Solid(p.Border),
-                        BorderThickness = new Thickness(1),
                         Visibility = rowState.Type == "PW" ? Visibility.Visible : Visibility.Collapsed,
                         ToolTip = rowState.VaultId != null
                             ? "Existing encrypted password preserved unless you enter a new one"
                             : "Stored encrypted inside Security Vault (AES-256-GCM)"
                     };
+                    DeskSpaceDesignV283.PasswordInput(pwBox, p);
                     if (!string.IsNullOrEmpty(rowState.PendingPassword))
                         pwBox.Password = rowState.PendingPassword;
                     pwBox.PasswordChanged += (_, _) => rowState.PendingPassword = pwBox.Password;
@@ -4236,7 +4248,15 @@ internal static class DeskSpaceInformationTabV380
                 editActions.Children.Add(addRowBtn);
                 editActions.Children.Add(saveBtn);
                 editActions.Children.Add(cancelBtn);
-                rightContent.Children.Add(editActions);
+                var editFooterBorder = new Border
+                {
+                    BorderBrush = DeskSpaceDesignV283.Solid(p.Border),
+                    BorderThickness = new Thickness(0, 1, 0, 0),
+                    Margin = new Thickness(0, 8, 0, 0),
+                    Child = editActions
+                };
+                DockPanel.SetDock(editFooterBorder, Dock.Bottom);
+                rightDock.Children.Add(editFooterBorder);
             }
             else
             {
@@ -4698,6 +4718,18 @@ internal static class DeskSpaceInformationTabV380
             Margin = new Thickness(0, 0, 0, 6)
         });
 
+        var chipCp = new FrameworkElementFactory(typeof(ContentPresenter));
+        chipCp.SetValue(FrameworkElement.HorizontalAlignmentProperty, HorizontalAlignment.Center);
+        chipCp.SetValue(FrameworkElement.VerticalAlignmentProperty, VerticalAlignment.Center);
+        var chipChrome = new FrameworkElementFactory(typeof(Border));
+        chipChrome.SetValue(Border.BackgroundProperty, Brushes.Transparent);
+        chipChrome.SetBinding(Border.PaddingProperty, new System.Windows.Data.Binding(nameof(Control.Padding))
+        {
+            RelativeSource = new System.Windows.Data.RelativeSource(System.Windows.Data.RelativeSourceMode.TemplatedParent)
+        });
+        chipChrome.AppendChild(chipCp);
+        var chipButtonTemplate = new ControlTemplate(typeof(Button)) { VisualTree = chipChrome };
+
         var appPillsWrap = new WrapPanel { VerticalAlignment = VerticalAlignment.Center };
         foreach (var (label, path) in availableApps)
         {
@@ -4715,12 +4747,13 @@ internal static class DeskSpaceInformationTabV380
             {
                 Content = label,
                 Cursor = Cursors.Hand,
+                Template = chipButtonTemplate,
                 BorderThickness = new Thickness(0),
                 Background = Brushes.Transparent,
                 Foreground = DeskSpaceDesignV283.Solid(isActive ? DeskSpaceDesignV283.OnAccent(p.Accent, p.HighContrast) : p.Text),
                 FontWeight = isActive ? FontWeights.SemiBold : FontWeights.Medium,
                 FontSize = 12,
-                Padding = new Thickness(10, 4, 6, 4),
+                Padding = new Thickness(11, 5, 6, 5),
                 ToolTip = $"{capturedPath}\nClick to view files · Click ✕ to remove from Information"
             };
             selectBtn.Click += (_, _) => onSelectApp(capturedPath);
@@ -4729,12 +4762,13 @@ internal static class DeskSpaceInformationTabV380
             {
                 Content = "✕",
                 Cursor = Cursors.Hand,
+                Template = chipButtonTemplate,
                 BorderThickness = new Thickness(0),
                 Background = Brushes.Transparent,
                 Foreground = DeskSpaceDesignV283.Solid(isActive ? DeskSpaceDesignV283.OnAccent(p.Accent, p.HighContrast) : p.Muted),
                 FontSize = 11,
                 FontWeight = FontWeights.Bold,
-                Padding = new Thickness(4, 4, 8, 4),
+                Padding = new Thickness(4, 5, 9, 5),
                 ToolTip = $"Remove {label} from Information"
             };
             removeBtn.Click += (_, e) =>
@@ -4964,8 +4998,12 @@ internal static class DeskSpaceInformationTabV380
                 refreshDetails();
             }
 
-            var quickRow = new DockPanel { LastChildFill = true, Margin = new Thickness(0, 8, 0, 6) };
-            var quickBtns = new StackPanel { Orientation = Orientation.Horizontal };
+            var quickRow = new Grid { Margin = new Thickness(0, 8, 0, 6) };
+            quickRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            quickRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(10) });
+            quickRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            var quickBtns = new WrapPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
             var selectAllBtn = DeskSpaceFluentBackdropV380.CreatePillButton(
                 $"Select All ({result.MatchedHeaders.Count})",
                 () => ApplyBatchInPlace(result.MatchedHeaders.Select(h => h.Header)),
@@ -4995,10 +5033,10 @@ internal static class DeskSpaceInformationTabV380
             quickBtns.Children.Add(selectAllBtn);
             quickBtns.Children.Add(summaryFieldsBtn);
             quickBtns.Children.Add(clearAllBtn);
-            DockPanel.SetDock(quickBtns, Dock.Right);
+            Grid.SetColumn(quickBtns, 2);
             quickRow.Children.Add(quickBtns);
 
-            var searchRow = new DockPanel { LastChildFill = true, Margin = new Thickness(0, 0, 12, 0) };
+            var searchRow = new DockPanel { LastChildFill = true };
             var searchLbl = new TextBlock
             {
                 Text = "Find header:",
@@ -5014,14 +5052,15 @@ internal static class DeskSpaceInformationTabV380
             var headerSearchBox = new TextBox
             {
                 Text = headerSearchQuery,
-                MaxWidth = 260,
-                HorizontalAlignment = HorizontalAlignment.Left,
-                MinWidth = 170,
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                MinWidth = 140,
                 ToolTip = "Filter header checkboxes by name"
             };
             DeskSpaceDesignV283.Input(headerSearchBox, p);
+            DeskSpaceFluentBackdropV380.AttachPlaceholder(headerSearchBox, "Filter header fields…");
             AutomationProperties.SetName(headerSearchBox, "Search headers");
             searchRow.Children.Add(headerSearchBox);
+            Grid.SetColumn(searchRow, 0);
             quickRow.Children.Add(searchRow);
             headersStack.Children.Add(quickRow);
 
@@ -5119,6 +5158,7 @@ internal static class DeskSpaceInformationTabV380
             ToolTip = "Filter files by name, GSTIN, PAN, year, or any extracted field"
         };
         DeskSpaceDesignV283.Input(filterBox, p);
+        DeskSpaceFluentBackdropV380.AttachPlaceholder(filterBox, "Filter files by name, GSTIN, PAN…");
         AutomationProperties.SetName(filterBox, "Filter application files by inside information");
         DockPanel.SetDock(filterBox, Dock.Top);
         leftDock.Children.Add(filterBox);
@@ -5205,7 +5245,7 @@ internal static class DeskSpaceInformationTabV380
 
                 var cardStack = new StackPanel();
                 var cardHeader = new DockPanel { LastChildFill = true, Margin = new Thickness(0, 0, 0, 8) };
-                var cardBtns = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+                var cardBtns = new WrapPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
 
                 var capturedFile = fileRec;
                 var capturedPairs = displayPairs;
@@ -5292,8 +5332,8 @@ internal static class DeskSpaceInformationTabV380
                     string hVal = kv.Value;
 
                     var rowGrid = new Grid();
-                    rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(210) });
-                    rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                    rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.15, GridUnitType.Star), MinWidth = 120 });
+                    rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.85, GridUnitType.Star) });
                     rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
                     var keyBlock = new TextBlock

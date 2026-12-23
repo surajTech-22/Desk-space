@@ -428,12 +428,12 @@ internal static class DeskSpaceLocalAiV380
         var p = DeskSpaceDesignV283.Current;
         var win = DeskSpaceFluentBackdropV380.CreateModernWindow(
             "DeskSpace · Local AI Assistant (Opt-In)",
-            920,
-            680,
+            980,
+            740,
             owner,
             transient: false);
-        win.MinWidth = 740;
-        win.MinHeight = 540;
+        win.MinWidth = 780;
+        win.MinHeight = 580;
 
         var cfg = LoadConfig();
         Config = cfg;
@@ -447,13 +447,8 @@ internal static class DeskSpaceLocalAiV380
                 : "AI disabled by default. Enable explicitly above and click Run when ready.",
             Foreground = DeskSpaceDesignV283.Solid(p.Muted),
             FontSize = 12,
-            TextWrapping = TextWrapping.Wrap,
-            Margin = new Thickness(0, 8, 0, 0)
+            TextWrapping = TextWrapping.Wrap
         };
-        DockPanel.SetDock(statusBar, Dock.Bottom);
-        root.Children.Add(statusBar);
-
-        var body = new StackPanel();
 
         // Settings & Privacy Card
         var cfgStack = new StackPanel();
@@ -475,18 +470,17 @@ internal static class DeskSpaceLocalAiV380
             IsChecked = cfg.Enabled,
             Foreground = DeskSpaceDesignV283.Solid(p.Text),
             FontWeight = FontWeights.SemiBold,
-            Margin = new Thickness(0, 0, 0, 8)
+            Margin = new Thickness(0, 0, 0, 10)
         };
 
         var providerCombo = new WpfComboBox
         {
             ItemsSource = new[] { "Ollama", "OpenAiCompatible" },
             SelectedItem = cfg.Provider,
-            Width = 170,
-            Margin = new Thickness(0, 0, 8, 0)
+            HorizontalAlignment = HorizontalAlignment.Stretch
         };
 
-        var endpointBox = new WpfTextBox { Text = cfg.Endpoint, MinWidth = 280, Margin = new Thickness(0, 0, 8, 0) };
+        var endpointBox = new WpfTextBox { Text = cfg.Endpoint, HorizontalAlignment = HorizontalAlignment.Stretch };
         DeskSpaceDesignV283.Input(endpointBox, p);
         DeskSpaceFluentBackdropV380.AttachPlaceholder(endpointBox, "http://127.0.0.1:11434");
 
@@ -494,15 +488,13 @@ internal static class DeskSpaceLocalAiV380
         {
             IsEditable = true,
             Text = cfg.Model,
-            MinWidth = 180,
-            Margin = new Thickness(0, 0, 8, 0)
+            HorizontalAlignment = HorizontalAlignment.Stretch
         };
         modelCombo.Items.Add(cfg.Model);
 
         var apiKeyBox = new WpfPasswordBox
         {
-            Width = 210,
-            Margin = new Thickness(0, 0, 8, 0),
+            HorizontalAlignment = HorizontalAlignment.Stretch,
             ToolTip = "Optional API key (stored encrypted via Windows DPAPI)"
         };
         DeskSpaceDesignV283.PasswordInput(apiKeyBox, p);
@@ -512,7 +504,8 @@ internal static class DeskSpaceLocalAiV380
             Text = string.IsNullOrEmpty(cfg.EncryptedApiKeyBase64) ? "No API key stored" : "API key stored (DPAPI)",
             Foreground = DeskSpaceDesignV283.Solid(p.Muted),
             VerticalAlignment = VerticalAlignment.Center,
-            FontSize = 11.5
+            FontSize = 11.5,
+            Margin = new Thickness(0, 4, 0, 0)
         };
 
         void UpdatePrivacyBadge()
@@ -547,18 +540,6 @@ internal static class DeskSpaceLocalAiV380
             SaveConfig(cfg);
         }
 
-        var row1 = new WrapPanel { Orientation = WpfOrientation.Horizontal, Margin = new Thickness(0, 0, 0, 6) };
-        row1.Children.Add(new TextBlock { Text = "Provider:", Foreground = DeskSpaceDesignV283.Solid(p.Muted), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 6, 0) });
-        row1.Children.Add(providerCombo);
-        row1.Children.Add(new TextBlock { Text = "Endpoint:", Foreground = DeskSpaceDesignV283.Solid(p.Muted), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 6, 0) });
-        row1.Children.Add(endpointBox);
-        row1.Children.Add(new TextBlock { Text = "Model:", Foreground = DeskSpaceDesignV283.Solid(p.Muted), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 6, 0) });
-        row1.Children.Add(modelCombo);
-
-        var row2 = new WrapPanel { Orientation = WpfOrientation.Horizontal, Margin = new Thickness(0, 0, 0, 4) };
-        row2.Children.Add(new TextBlock { Text = "New API Key:", Foreground = DeskSpaceDesignV283.Solid(p.Muted), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 6, 0) });
-        row2.Children.Add(apiKeyBox);
-
         var saveBtn = DeskSpaceFluentBackdropV380.CreatePillButton("Save Settings", () =>
         {
             try
@@ -571,7 +552,6 @@ internal static class DeskSpaceLocalAiV380
                 statusBar.Text = "Save failed: " + ex.Message;
             }
         }, false, "Save Local AI configuration");
-        saveBtn.Margin = new Thickness(0, 0, 8, 4);
 
         var clearKeyBtn = DeskSpaceFluentBackdropV380.CreatePillButton("Clear Key", () =>
         {
@@ -581,7 +561,6 @@ internal static class DeskSpaceLocalAiV380
             keyBadge.Text = "No API key stored";
             statusBar.Text = "Cleared stored API key.";
         }, false, "Remove stored DPAPI key");
-        clearKeyBtn.Margin = new Thickness(0, 0, 8, 4);
 
         var detectBtn = DeskSpaceFluentBackdropV380.CreatePillButton("Detect Ollama Models", async () =>
         {
@@ -603,55 +582,53 @@ internal static class DeskSpaceLocalAiV380
                 statusBar.Text = "Could not detect Ollama models: " + ex.Message;
             }
         }, false, "Fetch installed models from Ollama GET /api/tags");
-        detectBtn.Margin = new Thickness(0, 0, 8, 4);
 
-        row2.Children.Add(saveBtn);
-        row2.Children.Add(clearKeyBtn);
-        row2.Children.Add(detectBtn);
-        row2.Children.Add(keyBadge);
+        var keyBtns = new StackPanel { Orientation = WpfOrientation.Horizontal, VerticalAlignment = VerticalAlignment.Bottom };
+        saveBtn.Margin = new Thickness(0, 0, 8, 0);
+        clearKeyBtn.Margin = new Thickness(0, 0, 8, 0);
+        keyBtns.Children.Add(saveBtn);
+        keyBtns.Children.Add(clearKeyBtn);
+        keyBtns.Children.Add(detectBtn);
 
         cfgStack.Children.Add(privacyBadge);
         cfgStack.Children.Add(enableCheck);
-        cfgStack.Children.Add(row1);
-        cfgStack.Children.Add(row2);
+        cfgStack.Children.Add(DeskSpaceFluentBackdropV380.CreateFormGrid(
+            ("Provider", providerCombo, new GridLength(1, GridUnitType.Star)),
+            ("Endpoint URL", endpointBox, new GridLength(2.4, GridUnitType.Star)),
+            ("Model", modelCombo, new GridLength(1.6, GridUnitType.Star))));
+        cfgStack.Children.Add(DeskSpaceFluentBackdropV380.CreateFormGrid(
+            12,
+            0,
+            ("New API Key (DPAPI encrypted)", apiKeyBox, new GridLength(1, GridUnitType.Star)),
+            ("", keyBtns, GridLength.Auto)));
+        cfgStack.Children.Add(keyBadge);
 
         var cfgCard = DeskSpaceFluentBackdropV380.CreateCard(cfgStack, p);
         cfgCard.Margin = new Thickness(0, 0, 0, 12);
-        body.Children.Add(cfgCard);
+        DockPanel.SetDock(cfgCard, Dock.Top);
+        root.Children.Add(cfgCard);
 
-        // Task & Prompt Card
-        var taskStack = new StackPanel();
-        taskStack.Children.Add(DeskSpaceFluentBackdropV380.CreateSectionHeader("Task & Input", p));
-
+        // Task & Prompt Controls
         var taskCombo = new WpfComboBox
         {
             ItemsSource = Enum.GetValues<AiTaskKind>(),
             SelectedItem = AiTaskKind.Summarize,
-            Width = 200,
-            Margin = new Thickness(0, 0, 8, 0)
+            HorizontalAlignment = HorizontalAlignment.Stretch
         };
         var instructionBox = new WpfTextBox
         {
-            MinWidth = 360,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
             ToolTip = "Optional custom instruction or context"
         };
         DeskSpaceDesignV283.Input(instructionBox, p);
         DeskSpaceFluentBackdropV380.AttachPlaceholder(instructionBox, "Optional custom instruction, tone, or Excel context…");
-
-        var taskRow = new WrapPanel { Orientation = WpfOrientation.Horizontal, Margin = new Thickness(0, 0, 0, 8) };
-        taskRow.Children.Add(new TextBlock { Text = "Task:", Foreground = DeskSpaceDesignV283.Solid(p.Muted), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 6, 0) });
-        taskRow.Children.Add(taskCombo);
-        taskRow.Children.Add(new TextBlock { Text = "Instruction (optional):", Foreground = DeskSpaceDesignV283.Solid(p.Muted), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(4, 0, 6, 0) });
-        taskRow.Children.Add(instructionBox);
 
         var inputBox = new WpfTextBox
         {
             AcceptsReturn = true,
             TextWrapping = TextWrapping.Wrap,
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-            Height = 120,
-            Text = initialInput ?? "",
-            Margin = new Thickness(0, 0, 0, 8)
+            Text = initialInput ?? ""
         };
         DeskSpaceDesignV283.Input(inputBox, p);
         DeskSpaceFluentBackdropV380.AttachPlaceholder(inputBox, "Paste text, notes, CSV table, filenames, or Excel task description here…");
@@ -661,9 +638,7 @@ internal static class DeskSpaceLocalAiV380
             IsReadOnly = true,
             AcceptsReturn = true,
             TextWrapping = TextWrapping.Wrap,
-            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-            Height = 140,
-            Margin = new Thickness(0, 6, 0, 8)
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto
         };
         DeskSpaceDesignV283.Input(outputBox, p);
         DeskSpaceFluentBackdropV380.AttachPlaceholder(outputBox, "AI output will appear here after you click Run Task.");
@@ -718,7 +693,6 @@ internal static class DeskSpaceLocalAiV380
                 if (cancelBtn != null) cancelBtn.IsEnabled = false;
             }
         }, true, "Send explicit request to configured endpoint");
-        runBtn.Margin = new Thickness(0, 0, 8, 4);
 
         cancelBtn = DeskSpaceFluentBackdropV380.CreatePillButton("Cancel", () =>
         {
@@ -727,7 +701,6 @@ internal static class DeskSpaceLocalAiV380
             try { current.Cancel(); } catch (ObjectDisposedException) { }
         }, false, "Cancel running AI request");
         cancelBtn.IsEnabled = false;
-        cancelBtn.Margin = new Thickness(0, 0, 8, 4);
 
         var copyBtn = DeskSpaceFluentBackdropV380.CreatePillButton("Copy Output", () =>
         {
@@ -737,9 +710,8 @@ internal static class DeskSpaceLocalAiV380
                 statusBar.Text = "Copied AI output to clipboard.";
             }
         }, false, "Copy result to clipboard");
-        copyBtn.Margin = new Thickness(0, 0, 8, 4);
 
-        var saveNoteBtn = DeskSpaceFluentBackdropV380.CreatePillButton("Save as DeskSpace Note", () =>
+        var saveNoteBtn = DeskSpaceFluentBackdropV380.CreatePillButton("Save as Note", () =>
         {
             if (string.IsNullOrWhiteSpace(outputBox.Text))
                 return;
@@ -754,37 +726,55 @@ internal static class DeskSpaceLocalAiV380
             store.Save(ws);
             statusBar.Text = "Saved AI output as a new DeskSpace note.";
         }, false, "Save output to Workspace Notes");
-        saveNoteBtn.Margin = new Thickness(0, 0, 8, 4);
 
         var clearInputBtn = DeskSpaceFluentBackdropV380.CreatePillButton("Clear Input", () =>
         {
             inputBox.Clear();
             statusBar.Text = "Cleared input text.";
         }, false, "Clear input text box");
-        clearInputBtn.Margin = new Thickness(0, 0, 8, 4);
 
-        var actionRow = new WrapPanel { Orientation = WpfOrientation.Horizontal };
-        actionRow.Children.Add(runBtn);
-        actionRow.Children.Add(cancelBtn);
-        actionRow.Children.Add(copyBtn);
-        actionRow.Children.Add(saveNoteBtn);
-        actionRow.Children.Add(clearInputBtn);
+        var bottomBar = DeskSpaceFluentBackdropV380.CreateDockedActionBar(
+            statusBar,
+            new UIElement[] { clearInputBtn, cancelBtn, copyBtn, saveNoteBtn, runBtn },
+            p);
+        bottomBar.Margin = new Thickness(0, 12, 0, 0);
+        DockPanel.SetDock(bottomBar, Dock.Bottom);
+        root.Children.Add(bottomBar);
 
-        taskStack.Children.Add(taskRow);
-        taskStack.Children.Add(DeskSpaceFluentBackdropV380.CreateLabeledField("Input Text / Data", inputBox, p, 8));
-        taskStack.Children.Add(actionRow);
-        taskStack.Children.Add(DeskSpaceFluentBackdropV380.CreateSectionHeader("Preview Output", p));
-        taskStack.Children.Add(outputBox);
+        var taskDock = new DockPanel();
+        var taskTop = new StackPanel();
+        taskTop.Children.Add(DeskSpaceFluentBackdropV380.CreateSectionHeader("Task & Prompt", p));
+        taskTop.Children.Add(DeskSpaceFluentBackdropV380.CreateFormGrid(
+            ("Task", taskCombo, new GridLength(1.1, GridUnitType.Star)),
+            ("Instruction (Optional)", instructionBox, new GridLength(2.4, GridUnitType.Star))));
+        DockPanel.SetDock(taskTop, Dock.Top);
+        taskDock.Children.Add(taskTop);
 
-        body.Children.Add(DeskSpaceFluentBackdropV380.CreateCard(taskStack, p));
+        var ioSplit = new Grid();
+        ioSplit.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        ioSplit.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(12) });
+        ioSplit.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+        var inDock = new DockPanel();
+        var inLabel = new TextBlock { Text = "Input Text / Data", FontSize = 11.5, FontWeight = FontWeights.SemiBold, Foreground = DeskSpaceDesignV283.Solid(p.Muted), Margin = new Thickness(0, 0, 0, 4) };
+        DockPanel.SetDock(inLabel, Dock.Top);
+        inDock.Children.Add(inLabel);
+        inDock.Children.Add(inputBox);
+        Grid.SetColumn(inDock, 0);
+        ioSplit.Children.Add(inDock);
+
+        var outDock = new DockPanel();
+        var outLabel = new TextBlock { Text = "Preview Output", FontSize = 11.5, FontWeight = FontWeights.SemiBold, Foreground = DeskSpaceDesignV283.Solid(p.Muted), Margin = new Thickness(0, 0, 0, 4) };
+        DockPanel.SetDock(outLabel, Dock.Top);
+        outDock.Children.Add(outLabel);
+        outDock.Children.Add(outputBox);
+        Grid.SetColumn(outDock, 2);
+        ioSplit.Children.Add(outDock);
+
+        taskDock.Children.Add(ioSplit);
+        root.Children.Add(DeskSpaceFluentBackdropV380.CreateCard(taskDock, p));
 
         win.Closed += (_, _) => DisposeRunCts();
-
-        root.Children.Add(new ScrollViewer
-        {
-            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-            Content = body
-        });
 
         win.Content = root;
         win.Show();

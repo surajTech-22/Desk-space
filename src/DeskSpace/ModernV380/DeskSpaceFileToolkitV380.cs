@@ -973,12 +973,12 @@ internal static class DeskSpaceFileToolkitV380
         var p = DeskSpaceDesignV283.Current;
         var win = DeskSpaceFluentBackdropV380.CreateModernWindow(
             "DeskSpace · Offline File Toolkit",
-            940,
-            660,
+            960,
+            680,
             owner,
             transient: false);
-        win.MinWidth = 740;
-        win.MinHeight = 520;
+        win.MinWidth = 780;
+        win.MinHeight = 540;
 
         var preloaded = initialFiles?
             .Where(f => !string.IsNullOrWhiteSpace(f))
@@ -1008,35 +1008,33 @@ internal static class DeskSpaceFileToolkitV380
     private static TabItem BuildQrTab(DeskSpaceDesignV283.Palette p)
     {
         var tab = new TabItem { Header = "QR Generator" };
-        var root = new DockPanel { Margin = new Thickness(12) };
+        var root = new DockPanel { Margin = new Thickness(14) };
 
-        var modeCombo = new WpfComboBox { ItemsSource = new[] { "Text / URL", "Wi-Fi Network" }, SelectedIndex = 0, Width = 190 };
+        var modeCombo = new WpfComboBox { ItemsSource = new[] { "Text / URL", "Wi-Fi Network" }, SelectedIndex = 0, HorizontalAlignment = WpfHorizontalAlignment.Stretch };
         var payloadBox = new WpfTextBox
         {
             AcceptsReturn = true,
-            Height = 90,
+            Height = 110,
             Text = "https://localhost",
             TextWrapping = TextWrapping.Wrap,
-            Margin = new Thickness(0, 0, 0, 4)
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto
         };
         DeskSpaceDesignV283.Input(payloadBox, p);
         DeskSpaceFluentBackdropV380.AttachPlaceholder(payloadBox, "Enter URL, text, or invoice reference (max 213 UTF-8 bytes)…");
 
-        var ssidBox = new WpfTextBox { Margin = new Thickness(0, 4, 0, 6) };
+        var ssidBox = new WpfTextBox();
         DeskSpaceDesignV283.Input(ssidBox, p);
         DeskSpaceFluentBackdropV380.AttachPlaceholder(ssidBox, "Wi-Fi SSID (network name)");
-        var passBox = new WpfTextBox { Margin = new Thickness(0, 4, 0, 6) };
+        var passBox = new WpfTextBox();
         DeskSpaceDesignV283.Input(passBox, p);
         DeskSpaceFluentBackdropV380.AttachPlaceholder(passBox, "Wi-Fi password");
-        var secCombo = new WpfComboBox { ItemsSource = new[] { "WPA", "WEP", "nopass" }, SelectedIndex = 0, Margin = new Thickness(0, 4, 0, 8) };
+        var secCombo = new WpfComboBox { ItemsSource = new[] { "WPA", "WEP", "nopass" }, SelectedIndex = 0, HorizontalAlignment = WpfHorizontalAlignment.Stretch };
 
         var wifiPanel = new StackPanel { Visibility = Visibility.Collapsed };
-        wifiPanel.Children.Add(new TextBlock { Text = "SSID", Foreground = DeskSpaceDesignV283.Solid(p.Muted), FontSize = 11.5 });
-        wifiPanel.Children.Add(ssidBox);
-        wifiPanel.Children.Add(new TextBlock { Text = "Password", Foreground = DeskSpaceDesignV283.Solid(p.Muted), FontSize = 11.5 });
-        wifiPanel.Children.Add(passBox);
-        wifiPanel.Children.Add(new TextBlock { Text = "Encryption", Foreground = DeskSpaceDesignV283.Solid(p.Muted), FontSize = 11.5 });
-        wifiPanel.Children.Add(secCombo);
+        wifiPanel.Children.Add(DeskSpaceFluentBackdropV380.CreateLabeledField("SSID", ssidBox, p, 8));
+        wifiPanel.Children.Add(DeskSpaceFluentBackdropV380.CreateFormGrid(
+            ("Password", passBox, new GridLength(1.6, GridUnitType.Star)),
+            ("Encryption", secCombo, new GridLength(1, GridUnitType.Star))));
 
         var qrImage = new WpfImage
         {
@@ -1051,11 +1049,8 @@ internal static class DeskSpaceFileToolkitV380
             Text = "100% offline ISO/IEC 18004 QR encoder (Versions 1–10, ECC-M, up to 213 UTF-8 bytes).",
             Foreground = DeskSpaceDesignV283.Solid(p.Muted),
             FontSize = 12,
-            TextWrapping = TextWrapping.Wrap,
-            Margin = new Thickness(0, 8, 0, 0)
+            TextWrapping = TextWrapping.Wrap
         };
-        DockPanel.SetDock(status, Dock.Bottom);
-        root.Children.Add(status);
 
         WriteableBitmap? currentBmp = null;
 
@@ -1103,13 +1098,6 @@ internal static class DeskSpaceFileToolkitV380
         passBox.TextChanged += (_, _) => RenderQr();
         secCombo.SelectionChanged += (_, _) => RenderQr();
 
-        var left = new StackPanel { Width = 380, Margin = new Thickness(0, 0, 14, 0) };
-        left.Children.Add(DeskSpaceFluentBackdropV380.CreateSectionHeader("QR Content", p));
-        left.Children.Add(DeskSpaceFluentBackdropV380.CreateLabeledField("QR Type", modeCombo, p, 6));
-        left.Children.Add(payloadField);
-        left.Children.Add(wifiPanel);
-
-        var btns = new StackPanel { Orientation = WpfOrientation.Horizontal, Margin = new Thickness(0, 6, 0, 0) };
         var saveBtn = DeskSpaceFluentBackdropV380.CreatePillButton("Save PNG...", () =>
         {
             if (currentBmp == null)
@@ -1130,7 +1118,6 @@ internal static class DeskSpaceFileToolkitV380
                 status.Text = $"Saved QR code to {dlg.FileName}.";
             }
         }, true, "Export crisp PNG");
-        saveBtn.Margin = new Thickness(0, 0, 8, 0);
 
         var copyBtn = DeskSpaceFluentBackdropV380.CreatePillButton("Copy Image", () =>
         {
@@ -1140,12 +1127,27 @@ internal static class DeskSpaceFileToolkitV380
             status.Text = "Copied QR image to clipboard.";
         }, false, "Copy QR bitmap to clipboard");
 
-        btns.Children.Add(saveBtn);
-        btns.Children.Add(copyBtn);
-        left.Children.Add(btns);
+        var bottomBar = DeskSpaceFluentBackdropV380.CreateDockedActionBar(
+            status,
+            new UIElement[] { copyBtn, saveBtn },
+            p);
+        bottomBar.Margin = new Thickness(0, 12, 0, 0);
+        DockPanel.SetDock(bottomBar, Dock.Bottom);
+        root.Children.Add(bottomBar);
 
-        DockPanel.SetDock(left, Dock.Left);
-        root.Children.Add(left);
+        var split = new Grid();
+        split.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.2, GridUnitType.Star) });
+        split.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(14) });
+        split.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+        var left = new StackPanel();
+        left.Children.Add(DeskSpaceFluentBackdropV380.CreateSectionHeader("QR Content", p));
+        left.Children.Add(DeskSpaceFluentBackdropV380.CreateLabeledField("QR Type", modeCombo, p, 8));
+        left.Children.Add(payloadField);
+        left.Children.Add(wifiPanel);
+        var leftCard = DeskSpaceFluentBackdropV380.CreateCard(left, p);
+        Grid.SetColumn(leftCard, 0);
+        split.Children.Add(leftCard);
 
         var previewCard = DeskSpaceFluentBackdropV380.CreateCard(
             new Border
@@ -1158,62 +1160,83 @@ internal static class DeskSpaceFileToolkitV380
                 Child = qrImage
             },
             p);
-        root.Children.Add(previewCard);
+        Grid.SetColumn(previewCard, 2);
+        split.Children.Add(previewCard);
+
+        root.Children.Add(split);
 
         RenderQr();
-        tab.Content = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Content = root };
+        tab.Content = root;
         return tab;
     }
 
     private static TabItem BuildImageOptimizeTab(DeskSpaceDesignV283.Palette p, string[] preloaded)
     {
         var tab = new TabItem { Header = "Image Optimize & Strip EXIF" };
-        var stack = new StackPanel { Margin = new Thickness(12), AllowDrop = true };
+        var root = new DockPanel { Margin = new Thickness(14), AllowDrop = true };
 
-        var fileList = new ListBox { Height = 150, Margin = new Thickness(0, 0, 0, 8) };
+        var fileList = new ListBox();
         DeskSpaceDesignV283.Selection(fileList, p);
-        ScrollViewer.SetHorizontalScrollBarVisibility(fileList, ScrollBarVisibility.Auto);
+        ScrollViewer.SetHorizontalScrollBarVisibility(fileList, ScrollBarVisibility.Disabled);
+
+        var listCard = DeskSpaceFluentBackdropV380.CreateListPanel(
+            "Queued Images (Drag & Drop Supported)",
+            fileList,
+            "Drop images here or click Add Images…",
+            out var imgCountBadge,
+            out var imgEmptyOverlay,
+            p);
+
+        void SyncImgMeta()
+        {
+            imgCountBadge.Text = fileList.Items.Count.ToString();
+            imgEmptyOverlay.Visibility = fileList.Items.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        }
+
         foreach (var f in preloaded.Where(IsImageExt))
             fileList.Items.Add(f);
+        SyncImgMeta();
+
         fileList.KeyDown += (_, e) =>
         {
             if (e.Key == System.Windows.Input.Key.Delete && fileList.SelectedIndex >= 0)
             {
                 fileList.Items.RemoveAt(fileList.SelectedIndex);
+                SyncImgMeta();
                 e.Handled = true;
             }
         };
 
-        stack.DragOver += (_, e) =>
+        root.DragOver += (_, e) =>
         {
             e.Effects = e.Data.GetDataPresent(DataFormats.FileDrop) ? DragDropEffects.Copy : DragDropEffects.None;
             e.Handled = true;
         };
-        stack.Drop += (_, e) =>
+        root.Drop += (_, e) =>
         {
             if (e.Data.GetData(DataFormats.FileDrop) is string[] files)
             {
                 foreach (var f in files.Where(IsImageExt))
                     if (!fileList.Items.Contains(f))
                         fileList.Items.Add(f);
+                SyncImgMeta();
             }
         };
 
-        var maxWBox = new WpfTextBox { Width = 90, Text = "0", ToolTip = "0 keeps original width" };
+        var maxWBox = new WpfTextBox { Text = "0", ToolTip = "0 keeps original width" };
         DeskSpaceDesignV283.Input(maxWBox, p);
-        var qualBox = new WpfTextBox { Width = 80, Text = "85", ToolTip = "1–100 (applies to JPEG output only)" };
+        var qualBox = new WpfTextBox { Text = "85", ToolTip = "1–100 (applies to JPEG output only)" };
         DeskSpaceDesignV283.Input(qualBox, p);
-        var fmtCombo = new WpfComboBox { ItemsSource = new[] { "jpeg", "png", "bmp" }, SelectedIndex = 0, Width = 90 };
+        var fmtCombo = new WpfComboBox { ItemsSource = new[] { "jpeg", "png", "bmp" }, SelectedIndex = 0, HorizontalAlignment = WpfHorizontalAlignment.Stretch };
 
         var status = new TextBlock
         {
             Text = "Drop images here or click Add Images. Re-encodes pixel buffers with zero EXIF/GPS metadata.",
             Foreground = DeskSpaceDesignV283.Solid(p.Muted),
-            TextWrapping = TextWrapping.Wrap,
-            Margin = new Thickness(0, 8, 0, 0)
+            FontSize = 12,
+            TextWrapping = TextWrapping.Wrap
         };
 
-        var row = new WrapPanel { Orientation = WpfOrientation.Horizontal, Margin = new Thickness(0, 0, 0, 8) };
         var addBtn = DeskSpaceFluentBackdropV380.CreatePillButton("Add Images...", () =>
         {
             var dlg = new OpenFileDialog
@@ -1226,23 +1249,25 @@ internal static class DeskSpaceFileToolkitV380
                 foreach (string f in dlg.FileNames)
                     if (!fileList.Items.Contains(f))
                         fileList.Items.Add(f);
+                SyncImgMeta();
             }
         }, false, "Select image files");
-        addBtn.Margin = new Thickness(0, 0, 8, 4);
 
         var remImgBtn = DeskSpaceFluentBackdropV380.CreatePillButton("Remove Selected", () =>
         {
             if (fileList.SelectedIndex >= 0)
+            {
                 fileList.Items.RemoveAt(fileList.SelectedIndex);
+                SyncImgMeta();
+            }
         }, false, "Remove selected image from queue");
-        remImgBtn.Margin = new Thickness(0, 0, 8, 4);
 
         var clearImgBtn = DeskSpaceFluentBackdropV380.CreatePillButton("Clear List", () =>
         {
             fileList.Items.Clear();
+            SyncImgMeta();
             status.Text = "Cleared image list.";
         }, false, "Clear all queued images");
-        clearImgBtn.Margin = new Thickness(0, 0, 8, 4);
 
         var runBtn = DeskSpaceFluentBackdropV380.CreatePillButton("Optimize & Strip EXIF", () =>
         {
@@ -1277,50 +1302,54 @@ internal static class DeskSpaceFileToolkitV380
                 status.Text = "Image optimize error: " + ex.Message;
             }
         }, true, "Write clean copies beside source files");
-        runBtn.Margin = new Thickness(0, 0, 8, 4);
 
-        row.Children.Add(addBtn);
-        row.Children.Add(remImgBtn);
-        row.Children.Add(clearImgBtn);
-        row.Children.Add(runBtn);
-        row.Children.Add(new TextBlock { Text = "Max Width:", Foreground = DeskSpaceDesignV283.Solid(p.Text), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(4, 0, 4, 0) });
-        row.Children.Add(maxWBox);
-        row.Children.Add(new TextBlock { Text = "JPEG Quality (1–100):", Foreground = DeskSpaceDesignV283.Solid(p.Text), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 4, 0) });
-        row.Children.Add(qualBox);
-        row.Children.Add(new TextBlock { Text = "Format:", Foreground = DeskSpaceDesignV283.Solid(p.Text), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 4, 0) });
-        row.Children.Add(fmtCombo);
+        var optsCard = DeskSpaceFluentBackdropV380.CreateCard(
+            DeskSpaceFluentBackdropV380.CreateFormGrid(
+                12,
+                0,
+                ("Max Width (0 = original)", maxWBox, new GridLength(1, GridUnitType.Star)),
+                ("JPEG Quality (1–100)", qualBox, new GridLength(1, GridUnitType.Star)),
+                ("Output Format", fmtCombo, new GridLength(1, GridUnitType.Star))),
+            p);
+        optsCard.Margin = new Thickness(0, 0, 0, 12);
+        DockPanel.SetDock(optsCard, Dock.Top);
+        root.Children.Add(optsCard);
 
-        stack.Children.Add(DeskSpaceFluentBackdropV380.CreateSectionHeader("Images (Drag & Drop supported)", p));
-        stack.Children.Add(fileList);
-        stack.Children.Add(row);
-        stack.Children.Add(status);
+        var bottomBar = DeskSpaceFluentBackdropV380.CreateDockedActionBar(
+            status,
+            new UIElement[] { addBtn, remImgBtn, clearImgBtn, runBtn },
+            p);
+        bottomBar.Margin = new Thickness(0, 12, 0, 0);
+        DockPanel.SetDock(bottomBar, Dock.Bottom);
+        root.Children.Add(bottomBar);
 
-        tab.Content = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Content = DeskSpaceFluentBackdropV380.CreateCard(stack, p) };
+        root.Children.Add(listCard);
+        tab.Content = root;
         return tab;
     }
 
     private static TabItem BuildSha256Tab(DeskSpaceDesignV283.Palette p, string[] preloaded)
     {
         var tab = new TabItem { Header = "SHA-256 Hash & Verify" };
-        var stack = new StackPanel { Margin = new Thickness(12), AllowDrop = true };
+        var root = new DockPanel { Margin = new Thickness(14), AllowDrop = true };
 
-        var pathBox = new WpfTextBox { Text = preloaded.FirstOrDefault(File.Exists) ?? "", Margin = new Thickness(0, 0, 0, 8) };
+        var pathBox = new WpfTextBox { Text = preloaded.FirstOrDefault(File.Exists) ?? "" };
         DeskSpaceDesignV283.Input(pathBox, p);
         DeskSpaceFluentBackdropV380.AttachPlaceholder(pathBox, "Drop a file here or click Browse…");
-        var actualBox = new WpfTextBox { IsReadOnly = true, Margin = new Thickness(0, 0, 0, 8), FontFamily = new System.Windows.Media.FontFamily("Consolas, Segoe UI") };
+        var actualBox = new WpfTextBox { IsReadOnly = true, FontFamily = new System.Windows.Media.FontFamily("Consolas, Cascadia Mono, Segoe UI") };
         DeskSpaceDesignV283.Input(actualBox, p);
         DeskSpaceFluentBackdropV380.AttachPlaceholder(actualBox, "Computed SHA-256 will appear here");
-        var expectedBox = new WpfTextBox { Margin = new Thickness(0, 0, 0, 8), FontFamily = new System.Windows.Media.FontFamily("Consolas, Segoe UI") };
+        var expectedBox = new WpfTextBox { FontFamily = new System.Windows.Media.FontFamily("Consolas, Cascadia Mono, Segoe UI") };
         DeskSpaceDesignV283.Input(expectedBox, p);
         DeskSpaceFluentBackdropV380.AttachPlaceholder(expectedBox, "Paste expected SHA-256 hex (or '<hash>  filename') to verify…");
-        var verdict = new TextBlock { Text = "Select a file and compute SHA-256.", Foreground = DeskSpaceDesignV283.Solid(p.Muted), FontSize = 13, TextWrapping = TextWrapping.Wrap };
+        var verdict = new TextBlock { Text = "Select a file and compute SHA-256.", Foreground = DeskSpaceDesignV283.Solid(p.Muted), FontSize = 12.5, TextWrapping = TextWrapping.Wrap };
 
-        stack.DragOver += (_, e) =>
+        root.DragOver += (_, e) =>
         {
             e.Effects = e.Data.GetDataPresent(DataFormats.FileDrop) ? DragDropEffects.Copy : DragDropEffects.None;
             e.Handled = true;
         };
-        stack.Drop += (_, e) =>
+        root.Drop += (_, e) =>
         {
             if (e.Data.GetData(DataFormats.FileDrop) is string[] files && files.Length > 0 && File.Exists(files[0]))
                 pathBox.Text = files[0];
@@ -1347,14 +1376,12 @@ internal static class DeskSpaceFileToolkitV380
 
         expectedBox.TextChanged += (_, _) => UpdateVerdict();
 
-        var btns = new WrapPanel { Orientation = WpfOrientation.Horizontal, Margin = new Thickness(0, 0, 0, 10) };
         var browseBtn = DeskSpaceFluentBackdropV380.CreatePillButton("Browse...", () =>
         {
             var dlg = new OpenFileDialog { CheckFileExists = true };
             if (dlg.ShowDialog() == true)
                 pathBox.Text = dlg.FileName;
         }, false, "Select file");
-        browseBtn.Margin = new Thickness(0, 0, 8, 4);
 
         var computeBtn = DeskSpaceFluentBackdropV380.CreatePillButton("Compute SHA-256", async () =>
         {
@@ -1370,7 +1397,6 @@ internal static class DeskSpaceFileToolkitV380
                 verdict.Foreground = DeskSpaceDesignV283.Solid(DeskSpaceDesignV283.Danger(p));
             }
         }, true, "Compute lowercase SHA-256 hex");
-        computeBtn.Margin = new Thickness(0, 0, 8, 4);
 
         var copyHashBtn = DeskSpaceFluentBackdropV380.CreatePillButton("Copy Hash", () =>
         {
@@ -1382,7 +1408,6 @@ internal static class DeskSpaceFileToolkitV380
             System.Windows.Clipboard.SetText(actualBox.Text);
             verdict.Text = "Copied SHA-256 hash to clipboard.";
         }, false, "Copy computed SHA-256 hex to clipboard");
-        copyHashBtn.Margin = new Thickness(0, 0, 8, 4);
 
         var clearHashBtn = DeskSpaceFluentBackdropV380.CreatePillButton("Clear", () =>
         {
@@ -1392,35 +1417,38 @@ internal static class DeskSpaceFileToolkitV380
             verdict.Text = "Cleared.";
             verdict.Foreground = DeskSpaceDesignV283.Solid(p.Muted);
         }, false, "Clear file path and hashes");
-        clearHashBtn.Margin = new Thickness(0, 0, 8, 4);
 
-        btns.Children.Add(browseBtn);
-        btns.Children.Add(computeBtn);
-        btns.Children.Add(copyHashBtn);
-        btns.Children.Add(clearHashBtn);
+        var bottomBar = DeskSpaceFluentBackdropV380.CreateDockedActionBar(
+            verdict,
+            new UIElement[] { clearHashBtn, copyHashBtn, computeBtn },
+            p);
+        bottomBar.Margin = new Thickness(0, 12, 0, 0);
+        DockPanel.SetDock(bottomBar, Dock.Bottom);
+        root.Children.Add(bottomBar);
 
-        stack.Children.Add(DeskSpaceFluentBackdropV380.CreateSectionHeader("File Path (Drag & Drop supported)", p));
-        stack.Children.Add(pathBox);
-        stack.Children.Add(btns);
-        stack.Children.Add(DeskSpaceFluentBackdropV380.CreateSectionHeader("Computed SHA-256", p));
-        stack.Children.Add(actualBox);
-        stack.Children.Add(DeskSpaceFluentBackdropV380.CreateSectionHeader("Expected SHA-256 (bare hex or '<hash>  filename')", p));
-        stack.Children.Add(expectedBox);
-        stack.Children.Add(verdict);
+        var stack = new StackPanel();
+        stack.Children.Add(DeskSpaceFluentBackdropV380.CreateSectionHeader("SHA-256 File Integrity (Drag & Drop Supported)", p));
+        stack.Children.Add(DeskSpaceFluentBackdropV380.CreateFormGrid(
+            ("File Path", pathBox, new GridLength(1, GridUnitType.Star)),
+            ("", browseBtn, GridLength.Auto)));
+        stack.Children.Add(DeskSpaceFluentBackdropV380.CreateLabeledField("Computed SHA-256", actualBox, p, 10));
+        stack.Children.Add(DeskSpaceFluentBackdropV380.CreateLabeledField("Expected SHA-256 (bare hex or '<hash>  filename')", expectedBox, p, 4));
 
-        tab.Content = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Content = DeskSpaceFluentBackdropV380.CreateCard(stack, p) };
+        root.Children.Add(DeskSpaceFluentBackdropV380.CreateCardScrollViewer(
+            DeskSpaceFluentBackdropV380.CreateCard(stack, p)));
+        tab.Content = root;
         return tab;
     }
 
     private static TabItem BuildPdfTab(DeskSpaceDesignV283.Palette p, string[] preloaded)
     {
         var tab = new TabItem { Header = "PDF Pages to PNG" };
-        var stack = new StackPanel { Margin = new Thickness(12) };
+        var root = new DockPanel { Margin = new Thickness(14) };
 
         string? initialPdf = preloaded.FirstOrDefault(f =>
             File.Exists(f) && System.IO.Path.GetExtension(f).Equals(".pdf", StringComparison.OrdinalIgnoreCase));
 
-        var pdfBox = new WpfTextBox { Text = initialPdf ?? "", Margin = new Thickness(0, 0, 0, 8) };
+        var pdfBox = new WpfTextBox { Text = initialPdf ?? "" };
         DeskSpaceDesignV283.Input(pdfBox, p);
         DeskSpaceFluentBackdropV380.AttachPlaceholder(pdfBox, "Select or paste path to a .pdf document…");
         var outDirBox = new WpfTextBox
@@ -1436,32 +1464,25 @@ internal static class DeskSpaceFileToolkitV380
             if (dlg.ShowDialog() == Forms.DialogResult.OK && !string.IsNullOrWhiteSpace(dlg.SelectedPath))
                 outDirBox.Text = dlg.SelectedPath;
         }, false, "Select output folder for rendered PNGs");
-        browseOutDirBtn.Margin = new Thickness(8, 0, 0, 0);
-        var outDirRow = new DockPanel { Margin = new Thickness(0, 0, 0, 8) };
-        DockPanel.SetDock(browseOutDirBtn, Dock.Right);
-        outDirRow.Children.Add(browseOutDirBtn);
-        outDirRow.Children.Add(outDirBox);
 
-        var startBox = new WpfTextBox { Width = 70, Text = "1", ToolTip = "1-based first page number to export" };
+        var startBox = new WpfTextBox { Text = "1", ToolTip = "1-based first page number to export" };
         DeskSpaceDesignV283.Input(startBox, p);
-        var maxBox = new WpfTextBox { Width = 70, Text = "20", ToolTip = "Maximum number of pages to export starting from Start page" };
+        var maxBox = new WpfTextBox { Text = "20", ToolTip = "Maximum number of pages to export starting from Start page" };
         DeskSpaceDesignV283.Input(maxBox, p);
         var status = new TextBlock
         {
             Text = "Uses built-in Windows.Data.Pdf WinRT renderer (100% offline).",
             Foreground = DeskSpaceDesignV283.Solid(p.Muted),
-            TextWrapping = TextWrapping.Wrap,
-            Margin = new Thickness(0, 10, 0, 0)
+            FontSize = 12,
+            TextWrapping = TextWrapping.Wrap
         };
 
-        var row = new WrapPanel { Orientation = WpfOrientation.Horizontal, Margin = new Thickness(0, 4, 0, 8) };
         var browseBtn = DeskSpaceFluentBackdropV380.CreatePillButton("Browse PDF...", () =>
         {
             var dlg = new OpenFileDialog { Filter = "PDF Documents (*.pdf)|*.pdf", CheckFileExists = true };
             if (dlg.ShowDialog() == true)
                 pdfBox.Text = dlg.FileName;
         }, false, "Choose PDF file");
-        browseBtn.Margin = new Thickness(0, 0, 8, 4);
 
         var countBtn = DeskSpaceFluentBackdropV380.CreatePillButton("Check Page Count", async () =>
         {
@@ -1475,7 +1496,6 @@ internal static class DeskSpaceFileToolkitV380
                 status.Text = "PDF error: " + ex.Message;
             }
         }, false, "Inspect PDF page count");
-        countBtn.Margin = new Thickness(0, 0, 8, 4);
 
         var exportBtn = DeskSpaceFluentBackdropV380.CreatePillButton("Export PNGs", async () =>
         {
@@ -1492,58 +1512,83 @@ internal static class DeskSpaceFileToolkitV380
                 status.Text = "PDF export failed: " + ex.Message;
             }
         }, true, "Export selected page range as PNG");
-        exportBtn.Margin = new Thickness(0, 0, 8, 4);
 
-        row.Children.Add(browseBtn);
-        row.Children.Add(countBtn);
-        row.Children.Add(exportBtn);
-        row.Children.Add(new TextBlock { Text = "Start page:", Foreground = DeskSpaceDesignV283.Solid(p.Text), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(6, 0, 4, 0) });
-        row.Children.Add(startBox);
-        row.Children.Add(new TextBlock { Text = "Max pages:", Foreground = DeskSpaceDesignV283.Solid(p.Text), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 4, 0) });
-        row.Children.Add(maxBox);
+        var bottomBar = DeskSpaceFluentBackdropV380.CreateDockedActionBar(
+            status,
+            new UIElement[] { countBtn, exportBtn },
+            p);
+        bottomBar.Margin = new Thickness(0, 12, 0, 0);
+        DockPanel.SetDock(bottomBar, Dock.Bottom);
+        root.Children.Add(bottomBar);
 
-        stack.Children.Add(DeskSpaceFluentBackdropV380.CreateSectionHeader("PDF File Path", p));
-        stack.Children.Add(pdfBox);
-        stack.Children.Add(DeskSpaceFluentBackdropV380.CreateSectionHeader("Output Folder", p));
-        stack.Children.Add(outDirRow);
-        stack.Children.Add(row);
-        stack.Children.Add(status);
+        var stack = new StackPanel();
+        stack.Children.Add(DeskSpaceFluentBackdropV380.CreateSectionHeader("PDF Export Settings", p));
+        stack.Children.Add(DeskSpaceFluentBackdropV380.CreateFormGrid(
+            ("PDF File Path", pdfBox, new GridLength(1, GridUnitType.Star)),
+            ("", browseBtn, GridLength.Auto)));
+        stack.Children.Add(DeskSpaceFluentBackdropV380.CreateFormGrid(
+            ("Output Folder", outDirBox, new GridLength(1, GridUnitType.Star)),
+            ("", browseOutDirBtn, GridLength.Auto)));
+        stack.Children.Add(DeskSpaceFluentBackdropV380.CreateFormGrid(
+            ("Start Page (1-based)", startBox, new GridLength(1, GridUnitType.Star)),
+            ("Max Pages to Export", maxBox, new GridLength(1, GridUnitType.Star))));
 
-        tab.Content = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Content = DeskSpaceFluentBackdropV380.CreateCard(stack, p) };
+        root.Children.Add(DeskSpaceFluentBackdropV380.CreateCardScrollViewer(
+            DeskSpaceFluentBackdropV380.CreateCard(stack, p)));
+        tab.Content = root;
         return tab;
     }
 
     private static TabItem BuildZipTab(DeskSpaceDesignV283.Palette p, string[] preloaded)
     {
         var tab = new TabItem { Header = "Bundle ZIP" };
-        var stack = new StackPanel { Margin = new Thickness(12), AllowDrop = true };
+        var root = new DockPanel { Margin = new Thickness(14), AllowDrop = true };
 
-        var itemsList = new ListBox { Height = 160, Margin = new Thickness(0, 0, 0, 8) };
+        var itemsList = new ListBox();
         DeskSpaceDesignV283.Selection(itemsList, p);
-        ScrollViewer.SetHorizontalScrollBarVisibility(itemsList, ScrollBarVisibility.Auto);
+        ScrollViewer.SetHorizontalScrollBarVisibility(itemsList, ScrollBarVisibility.Disabled);
+
+        var listCard = DeskSpaceFluentBackdropV380.CreateListPanel(
+            "Files & Folders to Bundle (Drag & Drop Supported)",
+            itemsList,
+            "Drop files or folders here, or use Add Files / Add Folder…",
+            out var zipCountBadge,
+            out var zipEmptyOverlay,
+            p);
+
+        void SyncZipMeta()
+        {
+            zipCountBadge.Text = itemsList.Items.Count.ToString();
+            zipEmptyOverlay.Visibility = itemsList.Items.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        }
+
         foreach (var path in preloaded.Where(x => File.Exists(x) || Directory.Exists(x)))
             itemsList.Items.Add(path);
+        SyncZipMeta();
+
         itemsList.KeyDown += (_, e) =>
         {
             if (e.Key == System.Windows.Input.Key.Delete && itemsList.SelectedIndex >= 0)
             {
                 itemsList.Items.RemoveAt(itemsList.SelectedIndex);
+                SyncZipMeta();
                 e.Handled = true;
             }
         };
 
-        stack.DragOver += (_, e) =>
+        root.DragOver += (_, e) =>
         {
             e.Effects = e.Data.GetDataPresent(DataFormats.FileDrop) ? DragDropEffects.Copy : DragDropEffects.None;
             e.Handled = true;
         };
-        stack.Drop += (_, e) =>
+        root.Drop += (_, e) =>
         {
             if (e.Data.GetData(DataFormats.FileDrop) is string[] dropped)
             {
                 foreach (string d in dropped)
                     if (!itemsList.Items.Contains(d))
                         itemsList.Items.Add(d);
+                SyncZipMeta();
             }
         };
 
@@ -1564,30 +1609,26 @@ internal static class DeskSpaceFileToolkitV380
             if (dlg.ShowDialog() == true)
                 outZipBox.Text = dlg.FileName;
         }, false, "Choose output ZIP path");
-        browseOutZipBtn.Margin = new Thickness(8, 0, 0, 0);
-        var outZipRow = new DockPanel { Margin = new Thickness(0, 0, 0, 8) };
-        DockPanel.SetDock(browseOutZipBtn, Dock.Right);
-        outZipRow.Children.Add(browseOutZipBtn);
-        outZipRow.Children.Add(outZipBox);
 
         var status = new TextBlock
         {
             Text = "Drop files/folders here or browse to create a safe ZIP archive.",
             Foreground = DeskSpaceDesignV283.Solid(p.Muted),
-            TextWrapping = TextWrapping.Wrap,
-            Margin = new Thickness(0, 8, 0, 0)
+            FontSize = 12,
+            TextWrapping = TextWrapping.Wrap
         };
 
-        var btns = new WrapPanel { Orientation = WpfOrientation.Horizontal };
         var addFilesBtn = DeskSpaceFluentBackdropV380.CreatePillButton("Add Files...", () =>
         {
             var dlg = new OpenFileDialog { Multiselect = true };
             if (dlg.ShowDialog() == true)
+            {
                 foreach (string f in dlg.FileNames)
                     if (!itemsList.Items.Contains(f))
                         itemsList.Items.Add(f);
+                SyncZipMeta();
+            }
         }, false, "Add files to archive");
-        addFilesBtn.Margin = new Thickness(0, 0, 8, 4);
 
         var addFolderBtn = DeskSpaceFluentBackdropV380.CreatePillButton("Add Folder...", () =>
         {
@@ -1596,23 +1637,25 @@ internal static class DeskSpaceFileToolkitV380
             {
                 if (!itemsList.Items.Contains(dlg.SelectedPath))
                     itemsList.Items.Add(dlg.SelectedPath);
+                SyncZipMeta();
             }
         }, false, "Add entire directory");
-        addFolderBtn.Margin = new Thickness(0, 0, 8, 4);
 
         var remZipBtn = DeskSpaceFluentBackdropV380.CreatePillButton("Remove Selected", () =>
         {
             if (itemsList.SelectedIndex >= 0)
+            {
                 itemsList.Items.RemoveAt(itemsList.SelectedIndex);
+                SyncZipMeta();
+            }
         }, false, "Remove selected file or folder");
-        remZipBtn.Margin = new Thickness(0, 0, 8, 4);
 
         var clearZipBtn = DeskSpaceFluentBackdropV380.CreatePillButton("Clear List", () =>
         {
             itemsList.Items.Clear();
+            SyncZipMeta();
             status.Text = "Cleared bundle list.";
         }, false, "Clear all queued items");
-        clearZipBtn.Margin = new Thickness(0, 0, 8, 4);
 
         var zipBtn = DeskSpaceFluentBackdropV380.CreatePillButton("Create ZIP", async () =>
         {
@@ -1629,22 +1672,28 @@ internal static class DeskSpaceFileToolkitV380
                 status.Text = "ZIP failed: " + ex.Message;
             }
         }, true, "Create atomic ZIP archive");
-        zipBtn.Margin = new Thickness(0, 0, 8, 4);
 
-        btns.Children.Add(addFilesBtn);
-        btns.Children.Add(addFolderBtn);
-        btns.Children.Add(remZipBtn);
-        btns.Children.Add(clearZipBtn);
-        btns.Children.Add(zipBtn);
+        var outCard = DeskSpaceFluentBackdropV380.CreateCard(
+            DeskSpaceFluentBackdropV380.CreateFormGrid(
+                12,
+                0,
+                ("Output ZIP Archive Path", outZipBox, new GridLength(1, GridUnitType.Star)),
+                ("", browseOutZipBtn, GridLength.Auto)),
+            p);
+        outCard.Margin = new Thickness(0, 0, 0, 12);
+        DockPanel.SetDock(outCard, Dock.Top);
+        root.Children.Add(outCard);
 
-        stack.Children.Add(DeskSpaceFluentBackdropV380.CreateSectionHeader("Files & Folders to Bundle (Drag & Drop supported)", p));
-        stack.Children.Add(itemsList);
-        stack.Children.Add(DeskSpaceFluentBackdropV380.CreateSectionHeader("Output ZIP Path", p));
-        stack.Children.Add(outZipRow);
-        stack.Children.Add(btns);
-        stack.Children.Add(status);
+        var bottomBar = DeskSpaceFluentBackdropV380.CreateDockedActionBar(
+            status,
+            new UIElement[] { addFilesBtn, addFolderBtn, remZipBtn, clearZipBtn, zipBtn },
+            p);
+        bottomBar.Margin = new Thickness(0, 12, 0, 0);
+        DockPanel.SetDock(bottomBar, Dock.Bottom);
+        root.Children.Add(bottomBar);
 
-        tab.Content = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Content = DeskSpaceFluentBackdropV380.CreateCard(stack, p) };
+        root.Children.Add(listCard);
+        tab.Content = root;
         return tab;
     }
 

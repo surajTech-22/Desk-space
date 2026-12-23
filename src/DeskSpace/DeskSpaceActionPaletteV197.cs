@@ -162,9 +162,12 @@ internal static class DeskSpaceActionPaletteV197
     }
     internal static Window Create(Window owner,bool trayVisible)
     {
+        var wa=SystemParameters.WorkArea;
         var window=new Window
         {
-            Title="DeskSpace actions",Width=530,Height=420,
+            Title="DeskSpace actions",
+            Width=Math.Min(600,Math.Max(420,wa.Width*0.92)),
+            Height=Math.Min(480,Math.Max(320,wa.Height*0.88)),
             MinWidth=420,MinHeight=320,Owner=owner,
             WindowStartupLocation=WindowStartupLocation.CenterOwner,
             Background=DeskSpaceDesignV283.Solid(
@@ -188,6 +191,7 @@ internal static class DeskSpaceActionPaletteV197
             Text="Type words or @Windows/@System/@Files · ↑/↓, PgUp/PgDn, Home/End · Enter open · Esc close",
             Foreground=DeskSpaceDesignV283.Solid(
                 DeskSpaceDesignV283.Current.Muted),FontSize=12,
+            TextWrapping=TextWrapping.Wrap,
             Margin=new Thickness(0,0,0,12)
         };
         DockPanel.SetDock(hint,Dock.Top);root.Children.Add(hint);
@@ -199,16 +203,16 @@ internal static class DeskSpaceActionPaletteV197
         var status=new TextBlock{
             Foreground=DeskSpaceDesignV283.Solid(
                 DeskSpaceDesignV283.Current.Muted),FontSize=12,
+            TextWrapping=TextWrapping.Wrap,
             Margin=new Thickness(2,8,0,0)};
         DockPanel.SetDock(status,Dock.Bottom);root.Children.Add(status);
         var list=new ListBox{
-            BorderThickness=new Thickness(1),
-            Background=DeskSpaceDesignV283.Solid(
-                DeskSpaceDesignV283.Current.Surface)};
+            BorderThickness=new Thickness(0),
+            Background=Brushes.Transparent};
         DeskSpaceDesignV283.Selection(list);
         KeyboardNavigation.SetTabNavigation(list,KeyboardNavigationMode.Continue);
         AutomationProperties.SetName(list,"Available DeskSpace actions");
-        root.Children.Add(list);
+        root.Children.Add(DeskSpaceDesignV283.Card(list));
 
         void Refresh()
         {

@@ -30,6 +30,7 @@ internal sealed class DeskSpaceExcelClipboardV39 : IDisposable
     internal static readonly List<DeskSpaceExcelTemplateV16> SharedClips=new();
     internal static event Action? ClipsChanged;
     internal static event Action? ShowDeckRequested;
+    internal static event Action? BeforeModalDialog;
     internal static void NotifyChanged()=>ClipsChanged?.Invoke();
     private static string lastStatus="";
     private static DateTime lastStatusUntilUtc=DateTime.MinValue;
@@ -42,13 +43,14 @@ internal sealed class DeskSpaceExcelClipboardV39 : IDisposable
     }
     private HwndSource? source;
     private IntPtr hwnd;
-    private static bool ownClipboardWrite;
+    private static bool ownClipboardWrite,pasteBusy;
     private bool disposed,manualOpen,userHidden,collapsed,dragging,customPosition,captureBusy;
     private Point dragStart;
     private double dragOffsetX,dragOffsetY;
     private FrameworkElement? dragHeader;
     private static readonly List<DeskSpaceExcelClipboardV39> Instances=new();
     private static DeskSpaceExcelClipboardV39? active;
+    private static DeskSpaceExcelClipboardV39? clipboardOwner;
     private int reposition;
     public static void CaptureNow()=>CaptureSelectionNow();
     internal static async void CaptureSelectionNow()
@@ -69,8 +71,7 @@ internal sealed class DeskSpaceExcelClipboardV39 : IDisposable
         }
         catch(Exception ex)
         {
-            MessageBox.Show(ex.Message,"DeskSpace Excel clipboard",
-                MessageBoxButton.OK,MessageBoxImage.Warning);
+            ConfirmModal("DeskSpace Excel clipboard",ex.Message,false);
         }
     }
     private static bool SameClipSnapshot(DeskSpaceExcelTemplateV16 a,DeskSpaceExcelTemplateV16 b)=>
@@ -96,8 +97,20 @@ internal sealed class DeskSpaceExcelClipboardV39 : IDisposable
             if(SharedClips.Count==0 && active!=null && !active.disposed && !active.captureBusy)
             {
                 var entry=await DeskSpaceExcelWorkerV41.CopyEventAsync();
+                if(entry==null)
+                {
+                    await System.Threading.Tasks.Task.Delay(180);
+                    entry=await DeskSpaceExcelWorkerV41.CopyEventAsync();
+                }
                 if(entry!=null && entry.Cells.Count>0)
                     RecordSharedClip(entry);
+                else if(Clipboard.ContainsText())
+                {
+                    var textClip=BuildClipFromClipboardText(
+                        Clipboard.GetText(TextDataFormat.UnicodeText));
+                    if(textClip!=null && textClip.Cells.Count>0)
+                        RecordSharedClip(textClip);
+                }
             }
         }
         catch{}
@@ -141,13 +154,15 @@ internal sealed class DeskSpaceExcelClipboardV39 : IDisposable
         {
             source.RemoveHook(ClipboardMessage);source=null;hwnd=IntPtr.Zero;
         }
+        else if(clipboardOwner==null || clipboardOwner.disposed)
+            clipboardOwner=this;
         Reposition(this,EventArgs.Empty);
     }
     private IntPtr ClipboardMessage(IntPtr h,int message,IntPtr wp,IntPtr lp,
         ref bool handled)
     {
         if(message==WM_CLIPBOARDUPDATE&&!disposed&&!ownClipboardWrite&&
-           (active==null||ReferenceEquals(active,this)))
+           (clipboardOwner==null||ReferenceEquals(clipboardOwner,this)))
             host.Dispatcher.BeginInvoke(new Action(()=>CaptureSelection(true)));
         return IntPtr.Zero;
     }
@@ -163,6 +178,11 @@ internal sealed class DeskSpaceExcelClipboardV39 : IDisposable
                 ? await DeskSpaceExcelWorkerV41.CopyEventAsync()
                 : await DeskSpaceExcelWorkerV41.CaptureAsync(
                     "Cells · "+DateTime.Now.ToString("HH:mm:ss"),"",true);
+            if(clipboardEvent && !disposed && (entry==null || entry.Cells.Count==0))
+            {
+                await System.Threading.Tasks.Task.Delay(180);
+                entry=await DeskSpaceExcelWorkerV41.CopyEventAsync();
+            }
             if(disposed || entry==null || entry.Cells.Count==0)return;
             entry.Cells.ForEach(c=>c.Role="Value");
             bool added=RecordSharedClip(entry);
@@ -176,8 +196,7 @@ internal sealed class DeskSpaceExcelClipboardV39 : IDisposable
         catch(Exception ex)
         {
             if(!clipboardEvent&&!disposed)
-                MessageBox.Show(ex.Message,"DeskSpace Excel clipboard",
-                    MessageBoxButton.OK,MessageBoxImage.Warning);
+                ConfirmModal("DeskSpace Excel clipboard",ex.Message,false);
         }
         finally{captureBusy=false;}
     }
@@ -387,6 +406,150 @@ internal sealed class DeskSpaceExcelClipboardV39 : IDisposable
         }
         return "(blank cells)";
     }
+    internal static DeskSpaceExcelTemplateV16? BuildClipFromClipboardText(string? text)
+    {
+        if(string.IsNullOrWhiteSpace(text))return null;
+        var parsedRows=new List<List<string>>();
+        var row=new List<string>();
+        var cell=new StringBuilder();
+        bool inQuotes=false;
+        for(int i=0;i<text.Length;i++)
+        {
+            char ch=text[i];
+            if(inQuotes)
+            {
+                if(ch=='"' && i+1<text.Length && text[i+1]=='"')
+                {
+                    cell.Append('"');
+                    i++;
+                }
+                else if(ch=='"')inQuotes=false;
+                else cell.Append(ch);
+                continue;
+            }
+            if(ch=='"' && cell.Length==0){inQuotes=true;continue;}
+            if(ch=='\t'){row.Add(cell.ToString());cell.Clear();continue;}
+            if(ch=='\r' || ch=='\n')
+            {
+                if(ch=='\r' && i+1<text.Length && text[i+1]=='\n')i++;
+                row.Add(cell.ToString());cell.Clear();
+                parsedRows.Add(row);
+                row=new List<string>();
+                if(parsedRows.Count>=250)break;
+                continue;
+            }
+            cell.Append(ch);
+        }
+        if(cell.Length>0 || row.Count>0)
+        {
+            row.Add(cell.ToString());
+            parsedRows.Add(row);
+        }
+        while(parsedRows.Count>0 && parsedRows[parsedRows.Count-1].All(string.IsNullOrEmpty))
+            parsedRows.RemoveAt(parsedRows.Count-1);
+        if(parsedRows.Count==0)return null;
+        int colCount=Math.Clamp(parsedRows.Max(r=>r.Count),1,60);
+        var entry=new DeskSpaceExcelTemplateV16 {
+            Name="Clipboard TSV · "+DateTime.Now.ToString("HH:mm:ss"),
+            SourceWorkbook="Clipboard",
+            SourceSheet="Clipboard TSV",
+            SourceAddress="$A$1",
+            SourceRow=1,SourceColumn=1,
+            SourceKind="Clipboard TSV",
+            CoordinatesVerified=true,
+            RowCount=parsedRows.Count,
+            ColumnCount=colCount
+        };
+        for(int r=0;r<parsedRows.Count;r++)
+        {
+            var rCells=parsedRows[r];
+            for(int c=0;c<colCount;c++)
+            {
+                string raw=c<rCells.Count?rCells[c]:"";
+                string trimmed=raw.Trim();
+                string kind="text";
+                if(string.IsNullOrEmpty(raw))kind="blank";
+                else if(bool.TryParse(trimmed,out _))kind="boolean";
+                else if(double.TryParse(trimmed,System.Globalization.NumberStyles.Any,
+                    System.Globalization.CultureInfo.InvariantCulture,out _))kind="number";
+                entry.Cells.Add(new DeskSpaceExcelCellV16 {
+                    RowOffset=r,ColumnOffset=c,
+                    RawValue=raw,Display=raw,
+                    NumberFormat="General",
+                    CellAddress="$"+ColumnLetter(c+1)+"$"+(r+1),
+                    AddressVerified=true,
+                    ValueKind=kind,
+                    Role="Value",
+                    FixedOrVariable="Variable input (clipboard)"
+                });
+            }
+        }
+        return entry;
+    }
+
+    internal static bool ConfirmModal(string title,string body,bool yesNo,
+        string confirmLabel="Yes, Paste",string cancelLabel="Cancel")
+    {
+        BeforeModalDialog?.Invoke();
+        bool result=false;
+        var win=new Window {
+            Title=title,
+            Width=440,
+            SizeToContent=SizeToContent.Height,
+            MinHeight=160,
+            MaxWidth=520,
+            WindowStartupLocation=WindowStartupLocation.CenterScreen,
+            ResizeMode=ResizeMode.NoResize,
+            Topmost=true,
+            ShowInTaskbar=false,
+            Background=new SolidColorBrush(Color.FromRgb(23,38,66)),
+            Foreground=Brushes.White
+        };
+        var root=new StackPanel{Margin=new Thickness(18,16,18,16)};
+        root.Children.Add(new TextBlock {
+            Text=title,FontSize=14,FontWeight=FontWeights.SemiBold,
+            Foreground=new SolidColorBrush(Color.FromRgb(186,220,255)),
+            Margin=new Thickness(0,0,0,8),TextWrapping=TextWrapping.Wrap
+        });
+        root.Children.Add(new TextBlock {
+            Text=body,FontSize=12.5,
+            Foreground=new SolidColorBrush(Color.FromRgb(232,240,252)),
+            TextWrapping=TextWrapping.Wrap,
+            Margin=new Thickness(0,0,0,16)
+        });
+        var buttons=new StackPanel {
+            Orientation=Orientation.Horizontal,
+            HorizontalAlignment=HorizontalAlignment.Right
+        };
+        if(yesNo)
+        {
+            var cancelBtn=new Button {
+                Content=cancelLabel,MinWidth=88,MinHeight=32,
+                Padding=new Thickness(14,6,14,6),
+                Margin=new Thickness(0,0,8,0),IsCancel=true,
+                Background=new SolidColorBrush(Color.FromRgb(38,56,92)),
+                Foreground=Brushes.White,
+                BorderBrush=new SolidColorBrush(Color.FromRgb(94,132,184))
+            };
+            cancelBtn.Click+=(_,_)=>{result=false;win.Close();};
+            buttons.Children.Add(cancelBtn);
+        }
+        var okBtn=new Button {
+            Content=yesNo?confirmLabel:"OK",MinWidth=96,MinHeight=32,
+            Padding=new Thickness(14,6,14,6),IsDefault=true,
+            Background=new SolidColorBrush(Color.FromRgb(54,124,214)),
+            Foreground=Brushes.White,
+            BorderBrush=new SolidColorBrush(Color.FromRgb(118,178,248)),
+            FontWeight=FontWeights.SemiBold
+        };
+        okBtn.Click+=(_,_)=>{result=true;win.Close();};
+        buttons.Children.Add(okBtn);
+        root.Children.Add(buttons);
+        win.Content=root;
+        win.ShowDialog();
+        return result;
+    }
+
     internal static void CopyPlain(DeskSpaceExcelTemplateV16 clip)
     {
         try {
@@ -395,29 +558,32 @@ internal sealed class DeskSpaceExcelClipboardV39 : IDisposable
             SetStatus("Copied "+clip.Cells.Count+" cells to Windows clipboard");
         }
         catch(Exception ex){
-            MessageBox.Show("Cannot copy Excel cells: "+ex.Message,"DeskSpace Excel");
+            ConfirmModal("DeskSpace Excel","Cannot copy Excel cells: "+ex.Message,false);
         }
         finally{ownClipboardWrite=false;}
     }
     internal static async void PasteExcel(DeskSpaceExcelTemplateV16 clip)
     {
+        if(pasteBusy)return;
+        pasteBusy=true;
         try
         {
             // Preview safely off UI dispatcher using active Excel selection.
             var preview=await DeskSpaceExcelWorkerV41.PreviewClipboardAsync(clip,true);
             if(!preview.Verified||preview.Writable==0)
                 throw new InvalidOperationException("No writable target cells at the active Excel selection. Select a non-formula cell in Excel and try again.");
-            var answer=MessageBox.Show(
+            bool approved=ConfirmModal(
+                "DeskSpace · Paste to Excel",
                 "Paste "+preview.Writable+" values into "+
                 preview.SheetName+" starting at the active cell?\n"+
                 "Existing formulas will be preserved and a workbook backup will be saved first.",
-                "DeskSpace · Paste to Excel",
-                MessageBoxButton.YesNo,MessageBoxImage.Question);
-            if(answer!=MessageBoxResult.Yes)return;
+                true);
+            if(!approved)return;
             await DeskSpaceExcelWorkerV41.ApplyClipboardAsync(preview,clip,true);
             SetStatus("Pasted "+preview.Writable+" cells to "+preview.SheetName+" · backup saved");
         }
-        catch(Exception ex){MessageBox.Show(ex.Message,"DeskSpace Excel");}
+        catch(Exception ex){ConfirmModal("DeskSpace Excel",ex.Message,false);}
+        finally{pasteBusy=false;}
     }
     public void Dispose()
     {
@@ -425,6 +591,8 @@ internal sealed class DeskSpaceExcelClipboardV39 : IDisposable
         disposed=true;
         Instances.Remove(this);
         if(ReferenceEquals(active,this))active=Instances.Count>0?Instances[Instances.Count-1]:null;
+        if(ReferenceEquals(clipboardOwner,this))
+            clipboardOwner=Instances.FirstOrDefault(x=>!x.disposed && x.hwnd!=IntPtr.Zero);
         popup.IsOpen=false;
         host.SourceInitialized-=SourceReady;
         host.LocationChanged-=Reposition;

@@ -500,18 +500,41 @@ internal static class DeskSpaceAltSpacePriorityV380
 
         var listBox = new ListBox
         {
-            Height = 140,
-            Margin = new Thickness(0, 6, 0, 8)
+            Height = 150,
+            BorderThickness = new Thickness(0),
+            Background = Brushes.Transparent
         };
         DeskSpaceDesignV283.Selection(listBox, p);
+
+        var removeBtn = DeskSpaceFluentBackdropV380.CreatePillButton("Remove Selected", () => { });
+        var listPanel = DeskSpaceFluentBackdropV380.CreateListPanel(
+            "Custom Prioritized Apps",
+            listBox,
+            "No custom prioritized apps added yet. Add a process name above to yield Alt+Space.",
+            out var prioCountBadge,
+            out var prioEmptyOverlay,
+            p,
+            removeBtn);
+        listPanel.Margin = new Thickness(0, 4, 0, 0);
 
         void RefreshList()
         {
             listBox.Items.Clear();
             foreach (string proc in GetCustomExcludedProcesses())
                 listBox.Items.Add(proc);
+            prioCountBadge.Text = listBox.Items.Count.ToString();
+            prioEmptyOverlay.Visibility = listBox.Items.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         }
         RefreshList();
+
+        removeBtn.Click += (_, _) =>
+        {
+            if (listBox.SelectedItem is string sel)
+            {
+                SetProcessExcluded(sel, false);
+                RefreshList();
+            }
+        };
 
         var inputRow = new DockPanel { Margin = new Thickness(0, 0, 0, 8), LastChildFill = true };
         var procInput = new TextBox
@@ -519,6 +542,7 @@ internal static class DeskSpaceAltSpacePriorityV380
             ToolTip = "Enter process name without path (e.g. code, chrome, excel, antigravity)"
         };
         DeskSpaceDesignV283.Input(procInput, p);
+        DeskSpaceFluentBackdropV380.AttachPlaceholder(procInput, "e.g. code, chrome, excel, antigravity");
         void AddProcessFromInput()
         {
             string name = NormalizeProcessName(procInput.Text);
@@ -544,25 +568,6 @@ internal static class DeskSpaceAltSpacePriorityV380
             }
         };
 
-        var customHeader = new DockPanel { Margin = new Thickness(0, 4, 0, 2) };
-        var removeBtn = DeskSpaceFluentBackdropV380.CreatePillButton("Remove Selected", () =>
-        {
-            if (listBox.SelectedItem is string sel)
-            {
-                SetProcessExcluded(sel, false);
-                RefreshList();
-            }
-        });
-        DockPanel.SetDock(removeBtn, Dock.Right);
-        customHeader.Children.Add(removeBtn);
-        customHeader.Children.Add(new TextBlock
-        {
-            Text = "Custom prioritized apps (DeskSpace yields Alt+Space to these):",
-            Foreground = DeskSpaceDesignV283.Solid(p.Text),
-            FontWeight = FontWeights.SemiBold,
-            VerticalAlignment = VerticalAlignment.Center
-        });
-
         var builtInBlock = new StackPanel { Margin = new Thickness(0, 12, 0, 0) };
         builtInBlock.Children.Add(new TextBlock
         {
@@ -584,16 +589,10 @@ internal static class DeskSpaceAltSpacePriorityV380
         }
 
         stack.Children.Add(inputRow);
-        stack.Children.Add(customHeader);
-        stack.Children.Add(listBox);
+        stack.Children.Add(listPanel);
         stack.Children.Add(builtInBlock);
 
-        var scroller = new ScrollViewer
-        {
-            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
-            Content = stack
-        };
+        var scroller = DeskSpaceFluentBackdropV380.CreateCardScrollViewer(stack);
         root.Children.Add(scroller);
         win.Content = root;
         DeskSpaceFluentBackdropV380.ApplyFadeEntrance(root);
@@ -2417,19 +2416,19 @@ internal static class DeskSpaceCommandBarV380
 
         var outerBorder = new Border
         {
-            CornerRadius = new CornerRadius(16),
-            Margin = new Thickness(14),
+            CornerRadius = new CornerRadius(14),
+            Margin = new Thickness(12),
             Background = DeskSpaceDesignV283.Solid(p.HighContrast
                 ? p.Canvas
-                : Color.FromArgb(245, p.Canvas.R, p.Canvas.G, p.Canvas.B)),
+                : Color.FromArgb(248, p.Canvas.R, p.Canvas.G, p.Canvas.B)),
             BorderBrush = DeskSpaceDesignV283.Solid(p.Border),
             BorderThickness = new Thickness(p.HighContrast ? 2 : 1.2),
             Effect = p.HighContrast ? null : new DropShadowEffect
             {
                 Color = Color.FromRgb(2, 6, 18),
-                BlurRadius = 24,
-                ShadowDepth = 8,
-                Opacity = 0.55,
+                BlurRadius = 22,
+                ShadowDepth = 6,
+                Opacity = 0.50,
                 Direction = 270
             }
         };
@@ -2440,16 +2439,48 @@ internal static class DeskSpaceCommandBarV380
         var topBlock = new StackPanel { Margin = new Thickness(16, 14, 16, 8) };
         var inputBox = new TextBox
         {
-            FontSize = 18,
+            FontSize = 17,
             FontWeight = FontWeights.Medium,
             Background = Brushes.Transparent,
             Foreground = DeskSpaceDesignV283.Solid(p.Text),
             BorderThickness = new Thickness(0),
             CaretBrush = DeskSpaceDesignV283.Solid(p.Accent),
             SelectionBrush = DeskSpaceDesignV283.Solid(p.AccentSoft),
+            VerticalContentAlignment = VerticalAlignment.Center,
+            MinHeight = 36,
             Padding = new Thickness(2, 4, 2, 4)
         };
-        topBlock.Children.Add(inputBox);
+        DeskSpaceFluentBackdropV380.AttachPlaceholder(
+            inputBox,
+            "Search apps, files, >commands, #notes, ;snippets, @devices, or math...");
+
+        var searchRow = new Grid();
+        searchRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        searchRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        var searchGlyph = new TextBlock
+        {
+            Text = "⌘",
+            FontSize = 15,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = DeskSpaceDesignV283.Solid(p.Accent),
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(2, 0, 10, 0)
+        };
+        Grid.SetColumn(searchGlyph, 0);
+        Grid.SetColumn(inputBox, 1);
+        searchRow.Children.Add(searchGlyph);
+        searchRow.Children.Add(inputBox);
+
+        var searchShell = new Border
+        {
+            CornerRadius = new CornerRadius(10),
+            Background = DeskSpaceDesignV283.Solid(p.HighContrast ? p.Canvas : DeskSpaceDesignV283.InputBg(p)),
+            BorderBrush = DeskSpaceDesignV283.Solid(p.Border),
+            BorderThickness = new Thickness(1),
+            Padding = new Thickness(10, 3, 10, 3),
+            Child = searchRow
+        };
+        topBlock.Children.Add(searchShell);
 
         var hintBar = new WrapPanel { Margin = new Thickness(2, 6, 2, 0) };
         foreach (string hint in new[]
@@ -2787,14 +2818,18 @@ internal static class DeskSpaceCommandBarV380
             double areaWidth = area.Width / scaleX;
             double areaHeight = area.Height / scaleY;
 
+            win.Width = Math.Min(680, Math.Max(420, areaWidth - 24));
+            win.MaxHeight = Math.Min(580, Math.Max(340, areaHeight - 40));
             win.Left = areaLeft + Math.Max(0, (areaWidth - win.Width) * 0.5);
-            win.Top = areaTop + Math.Max(24, areaHeight * 0.16);
+            win.Top = areaTop + Math.Max(16, Math.Min(areaHeight * 0.16, Math.Max(16, areaHeight - win.MaxHeight)));
         }
         catch
         {
             var area = SystemParameters.WorkArea;
+            win.Width = Math.Min(680, Math.Max(420, area.Width - 24));
+            win.MaxHeight = Math.Min(580, Math.Max(340, area.Height - 40));
             win.Left = area.Left + Math.Max(0, (area.Width - win.Width) * 0.5);
-            win.Top = area.Top + Math.Max(24, area.Height * 0.16);
+            win.Top = area.Top + Math.Max(16, Math.Min(area.Height * 0.16, Math.Max(16, area.Height - win.MaxHeight)));
         }
     }
 }

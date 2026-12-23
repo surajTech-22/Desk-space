@@ -2184,6 +2184,22 @@ internal static class DeskSpacePinnedAppFilesV380
             IsHitTestVisible = false
         };
 
+        var clearBtnTpl = new ControlTemplate(typeof(Button));
+        var clearBtnBorder = new FrameworkElementFactory(typeof(Border)) { Name = "ClrBd" };
+        clearBtnBorder.SetValue(Border.CornerRadiusProperty, new CornerRadius(12));
+        clearBtnBorder.SetBinding(Border.BackgroundProperty, new System.Windows.Data.Binding(nameof(Control.Background))
+        {
+            RelativeSource = new System.Windows.Data.RelativeSource(System.Windows.Data.RelativeSourceMode.TemplatedParent)
+        });
+        var clearBtnPres = new FrameworkElementFactory(typeof(ContentPresenter));
+        clearBtnPres.SetValue(FrameworkElement.HorizontalAlignmentProperty, HorizontalAlignment.Center);
+        clearBtnPres.SetValue(FrameworkElement.VerticalAlignmentProperty, VerticalAlignment.Center);
+        clearBtnBorder.AppendChild(clearBtnPres);
+        clearBtnTpl.VisualTree = clearBtnBorder;
+        var clearBtnHover = new Trigger { Property = UIElement.IsMouseOverProperty, Value = true };
+        clearBtnHover.Setters.Add(new Setter(Border.BackgroundProperty, DeskSpaceDesignV283.Solid(p.Hover), "ClrBd"));
+        clearBtnTpl.Triggers.Add(clearBtnHover);
+
         var clearSearchBtn = new Button
         {
             Content = "✕",
@@ -2198,6 +2214,7 @@ internal static class DeskSpacePinnedAppFilesV380
             Background = Brushes.Transparent,
             Foreground = DeskSpaceDesignV283.Solid(p.Muted),
             BorderThickness = new Thickness(0),
+            Template = clearBtnTpl,
             Visibility = Visibility.Collapsed,
             ToolTip = "Clear search"
         };
@@ -2232,22 +2249,26 @@ internal static class DeskSpacePinnedAppFilesV380
         root.Children.Add(topPanel);
 
         // --- Bottom Action Bar ---
-        var actionBarGrid = new DockPanel { LastChildFill = false, Margin = new Thickness(0, 10, 0, 0) };
-        var leftActionButtons = new StackPanel { Orientation = Orientation.Horizontal };
+        var actionBarGrid = new Grid { Margin = new Thickness(0, 10, 0, 0) };
+        actionBarGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        actionBarGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(12) });
+        actionBarGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+        var leftActionButtons = new WrapPanel { VerticalAlignment = VerticalAlignment.Center };
 
         var openBtn = DeskSpaceFluentBackdropV380.CreatePillButton("Open", () => { }, primary: true, "Open selected item with " + cap.DisplayName + " (Enter)");
-        openBtn.Margin = new Thickness(0, 0, 8, 0);
+        openBtn.Margin = new Thickness(0, 2, 8, 2);
 
         var folderBtn = DeskSpaceFluentBackdropV380.CreatePillButton("Folder", () => { }, primary: false, "Reveal in File Explorer");
-        folderBtn.Margin = new Thickness(0, 0, 8, 0);
+        folderBtn.Margin = new Thickness(0, 2, 8, 2);
 
         var copyPathBtn = DeskSpaceFluentBackdropV380.CreatePillButton("Copy Path", () => { }, primary: false, "Copy full path to clipboard (Ctrl+C)");
-        copyPathBtn.Margin = new Thickness(0, 0, 8, 0);
+        copyPathBtn.Margin = new Thickness(0, 2, 8, 2);
 
         leftActionButtons.Children.Add(openBtn);
         leftActionButtons.Children.Add(folderBtn);
         leftActionButtons.Children.Add(copyPathBtn);
-        DockPanel.SetDock(leftActionButtons, Dock.Left);
+        Grid.SetColumn(leftActionButtons, 0);
         actionBarGrid.Children.Add(leftActionButtons);
 
         var feedbackText = new TextBlock
@@ -2255,10 +2276,10 @@ internal static class DeskSpacePinnedAppFilesV380
             FontSize = 11.5,
             Foreground = DeskSpaceDesignV283.Solid(p.Muted),
             VerticalAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(12, 0, 0, 0),
+            HorizontalAlignment = HorizontalAlignment.Right,
             TextTrimming = TextTrimming.CharacterEllipsis
         };
-        DockPanel.SetDock(feedbackText, Dock.Right);
+        Grid.SetColumn(feedbackText, 2);
         actionBarGrid.Children.Add(feedbackText);
 
         var bottomCard = DeskSpaceFluentBackdropV380.CreateCard(actionBarGrid, p);

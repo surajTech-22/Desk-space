@@ -302,10 +302,10 @@ internal sealed class DeskSpaceSettingsStudioV148:Window
         pinnedDraft.AddRange(settings.PinnedApps??new List<string>());
         showEveryMonitorDraft=DeskSpaceMultiMonitorV151.Enabled;
         var source=DeskSpaceAppearanceV148.Current;
-        draft=new(){Style=source.Style,Mode=source.Mode,Accent=source.Accent,
-            Scale=source.Scale,Opacity=source.Opacity,Softness=source.Softness};
-        Title="DeskSpace · Donut & Appearance";Width=1000;Height=750;
-        MinWidth=800;MinHeight=570;ShowInTaskbar=true;
+        draft=DeskSpaceAppearanceV148.Clone(source);
+        DeskSpaceFluentBackdropV380.ApplyToWindow(this);
+        Title="DeskSpace · Donut & Appearance";Width=1040;Height=760;
+        MinWidth=800;MinHeight=580;ShowInTaskbar=true;
         WindowStartupLocation=WindowStartupLocation.CenterScreen;
         var root=new Grid();
         chromeV283=root;
@@ -337,15 +337,29 @@ internal sealed class DeskSpaceSettingsStudioV148:Window
         Grid.SetColumn(nav,0);root.Children.Add(nav);
         var host=new DockPanel{LastChildFill=true};
         pageHostV283=host;
-        var footer=new StackPanel{Orientation=Orientation.Horizontal,
-            Margin=new Thickness(25,10,25,21)};
-        footer.Children.Add(Button("Apply changes",Apply));
-        footer.Children.Add(Button("Reset appearance",()=>{
+        var footer=new DockPanel{Margin=new Thickness(25,10,25,21)};
+        var footerBtns=new WrapPanel{Orientation=Orientation.Horizontal};
+        var applyBtn=Button("Apply changes",Apply);
+        applyBtn.Margin=new Thickness(0,0,8,4);
+        var resetBtn=Button("Reset appearance",()=>{
             var d=new DeskSpaceAppearanceV148();
-            draft.Style=d.Style;draft.Mode=d.Mode;draft.Accent=d.Accent;
-            draft.Scale=d.Scale;draft.Opacity=d.Opacity;draft.Softness=d.Softness;
+            var reset=DeskSpaceAppearanceV148.Clone(d);
+            draft.Style=reset.Style;draft.Mode=reset.Mode;draft.Accent=reset.Accent;
+            draft.Scale=reset.Scale;draft.Opacity=reset.Opacity;draft.Softness=reset.Softness;
+            draft.DonutStyle=reset.DonutStyle;draft.OpenTransition=reset.OpenTransition;
+            draft.MixGlassFrost=reset.MixGlassFrost;draft.MixNeonEdge=reset.MixNeonEdge;
+            draft.MixFloatingGaps=reset.MixFloatingGaps;draft.MixAuroraGradient=reset.MixAuroraGradient;
+            draft.MixWireframe=reset.MixWireframe;
+            draft.MotionHoverLift=reset.MotionHoverLift;draft.MotionHoverGlow=reset.MotionHoverGlow;
+            draft.MotionStaggerRipple=reset.MotionStaggerRipple;draft.MotionScrollGlide=reset.MotionScrollGlide;
             Navigate(current);
-        }));
+        });
+        resetBtn.Margin=new Thickness(0,0,10,4);
+        footerBtns.Children.Add(applyBtn);
+        footerBtns.Children.Add(resetBtn);
+        DockPanel.SetDock(footerBtns,Dock.Left);
+        footer.Children.Add(footerBtns);
+        status.VerticalAlignment=VerticalAlignment.Center;
         footer.Children.Add(status);
         DockPanel.SetDock(footer,Dock.Bottom);host.Children.Add(footer);
         var scroll=new ScrollViewer{VerticalScrollBarVisibility=ScrollBarVisibility.Auto,
@@ -374,12 +388,18 @@ internal sealed class DeskSpaceSettingsStudioV148:Window
             DeskSpaceSettingsDiagnosticsV151.Report("Open settings",ex);
         }
     }
-    private static Button Button(string name,Action click)
+    private DeskSpaceDesignV283.Palette DraftPalette()=>DeskSpaceDesignV283.Resolve(
+        DeskSpaceAppearanceV148.IsDarkFor(draft),
+        SystemParameters.HighContrast,
+        DeskSpaceAppearanceV148.TryColor(draft.Accent,out var accentV283)?
+            accentV283:Colors.MediumPurple);
+
+    private static Button Button(string name,Action click,DeskSpaceDesignV283.Palette? palette=null)
     {
         var b=new Button{Content=name,
             Margin=new Thickness(0,0,9,6),
             HorizontalContentAlignment=HorizontalAlignment.Left};
-        DeskSpaceDesignV283.Button(b,name=="Apply changes");
+        DeskSpaceDesignV283.Button(b,name=="Apply changes",palette);
         // WPF treats uncaught Click handlers as fatal dispatcher exceptions.
         // An invalid/stale preset or a failing page must never exit DeskSpace.
         b.Click+=(_,_)=>{
@@ -389,18 +409,14 @@ internal sealed class DeskSpaceSettingsStudioV148:Window
         };
         return b;
     }
-    private static TextBlock Caption(string title)=>new(){
+    private static TextBlock Caption(string title,DeskSpaceDesignV283.Palette? palette=null)=>new(){
         Text=title,Foreground=DeskSpaceDesignV283.Solid(
-            DeskSpaceDesignV283.Current.Muted),
+            (palette??DeskSpaceDesignV283.Current).Muted),
         FontWeight=FontWeights.SemiBold,Margin=new Thickness(0,16,0,7)};
     private void UpdateChromeV283()
     {
         if(chromeV283==null)return;
-        var palette=DeskSpaceDesignV283.Resolve(
-            DeskSpaceAppearanceV148.IsDarkFor(draft),
-            SystemParameters.HighContrast,
-            DeskSpaceAppearanceV148.TryColor(draft.Accent,out var accentV283)?
-                accentV283:Colors.MediumPurple);
+        var palette=DraftPalette();
         DeskSpaceDesignV283.ApplyWindow(this,palette);
         chromeV283.Background=DeskSpaceDesignV283.Solid(palette.Canvas);
         if(navigationPanelV283!=null)
@@ -436,13 +452,13 @@ internal sealed class DeskSpaceSettingsStudioV148:Window
         try
         {
             UpdateChromeV283();
+            var palette=DraftPalette();
             body.Children.Clear();
-            body.Children.Add(DeskSpaceDesignV283.Eyebrow("DESKSPACE  /  SETTINGS"));
+            body.Children.Add(DeskSpaceDesignV283.Eyebrow("DESKSPACE  /  SETTINGS",palette));
             body.Children.Add(new TextBlock{
                 Text=page,FontSize=29,
                 FontWeight=FontWeights.Bold,
-                Foreground=DeskSpaceDesignV283.Solid(
-                    DeskSpaceDesignV283.Current.Text),
+                Foreground=DeskSpaceDesignV283.Solid(palette.Text),
                 Margin=new Thickness(0,0,0,13)
             });
             if(page=="Donut toolbar")DonutPage();
@@ -463,52 +479,74 @@ internal sealed class DeskSpaceSettingsStudioV148:Window
     }
     private void DonutPage()
     {
+        var palette=DraftPalette();
         body.Children.Add(new TextBlock{Text=
             "DeskSpace has six inner tools and six outer modules. Their positions "+
             "are linked to hover gestures and sub-donuts, so moving those fixed "+
             "sectors is intentionally disabled. Pinned shortcuts can be reordered.",
-            TextWrapping=TextWrapping.Wrap,Foreground=Brushes.Gray});
-        var layout=new StackPanel{Orientation=Orientation.Horizontal};
-        var left=new StackPanel{Width=310};
-        left.Children.Add(Caption("Live two-ring widget preview"));
+            TextWrapping=TextWrapping.Wrap,Foreground=DeskSpaceDesignV283.Solid(palette.Muted)});
+        var layout=new Grid{Margin=new Thickness(0,10,0,0)};
+        layout.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(310)});
+        layout.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(16)});
+        layout.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(1,GridUnitType.Star)});
+
+        var left=new StackPanel();
+        left.Children.Add(Caption("Live two-ring widget preview",palette));
         if(donut.Parent is Panel previous)previous.Children.Remove(donut);
-        left.Children.Add(donut);
-        var right=new StackPanel{Margin=new Thickness(14,2,0,0),Width=340};
-        right.Children.Add(Caption("Pinned applications"));
+        left.Children.Add(DeskSpaceDesignV283.Card(donut,palette));
+        Grid.SetColumn(left,0);
+        layout.Children.Add(left);
+
+        var right=new StackPanel();
+        right.Children.Add(Caption("Pinned applications",palette));
         right.Children.Add(new TextBlock{Text="Order changes apply to the existing Applications module.",
-            TextWrapping=TextWrapping.Wrap,Foreground=Brushes.Gray});
+            TextWrapping=TextWrapping.Wrap,Foreground=DeskSpaceDesignV283.Solid(palette.Muted),
+            Margin=new Thickness(0,0,0,8)});
+        DeskSpaceDesignV283.Selection(pinned,palette);
+        ScrollViewer.SetHorizontalScrollBarVisibility(pinned,ScrollBarVisibility.Disabled);
         pinned.ItemsSource=pinnedDraft;
         pinned.DisplayMemberPath="";
         // This ListBox is reused when revisiting the Donut page. WPF will
         // throw if it is still parented to the old (detached) page container.
         if(pinned.Parent is Panel oldPinnedHost)oldPinnedHost.Children.Remove(pinned);
         right.Children.Add(pinned);
-        var buttons=new WrapPanel{Margin=new Thickness(0,9,0,0)};
-        buttons.Children.Add(Button("Move up",()=>MovePin(-1)));
-        buttons.Children.Add(Button("Move down",()=>MovePin(1)));
-        buttons.Children.Add(Button("Pin application",AddPin));
-        buttons.Children.Add(Button("Unpin",RemovePin));
+        var buttons=new WrapPanel{Margin=new Thickness(0,10,0,0)};
+        buttons.Children.Add(Button("Move up",()=>MovePin(-1),palette));
+        buttons.Children.Add(Button("Move down",()=>MovePin(1),palette));
+        buttons.Children.Add(Button("Pin application",AddPin,palette));
+        buttons.Children.Add(Button("Unpin",RemovePin,palette));
         right.Children.Add(buttons);
-        layout.Children.Add(left);layout.Children.Add(right);
+        var rightCard=DeskSpaceDesignV283.Card(right,palette);
+        Grid.SetColumn(rightCard,2);
+        layout.Children.Add(rightCard);
+
         body.Children.Add(layout);
-        body.Children.Add(Caption("Donut appearance"));
+        body.Children.Add(Caption("Donut appearance",palette));
         body.Children.Add(Slider("Widget size",.75,1.25,draft.Scale,
-            v=>{draft.Scale=v;Draw();},v=>$"{v:P0}"));
+            v=>{draft.Scale=v;Draw();},v=>$"{v:P0}",palette));
         body.Children.Add(new TextBlock{
             Text="Scaling the existing whole widget preserves the original "+
             "hit areas and nesting geometry. The centre hole stays aligned "+
             "with the current interaction layout.",
-            Foreground=Brushes.Gray,TextWrapping=TextWrapping.Wrap});
+            Foreground=DeskSpaceDesignV283.Solid(palette.Muted),TextWrapping=TextWrapping.Wrap});
         Draw();
     }
     private void ThemePage()
     {
+        var palette=DraftPalette();
         body.Children.Add(new TextBlock{Text=
             "Customize the live donut, Applications, Information & Excel sub-donuts together. "+
             "Pick any preset, or combine 2–3+ mix layers and transitions at once.",
-            Foreground=Brushes.Gray,TextWrapping=TextWrapping.Wrap});
+            Foreground=DeskSpaceDesignV283.Solid(palette.Muted),TextWrapping=TextWrapping.Wrap});
 
-        body.Children.Add(Caption("Donut visual style (6 presets)"));
+        var split=new Grid{Margin=new Thickness(0,10,0,0)};
+        split.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(1,GridUnitType.Star)});
+        split.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(16)});
+        split.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(320)});
+
+        var leftControls=new StackPanel();
+
+        leftControls.Children.Add(Caption("Donut visual style (6 presets)",palette));
         var donutStyles=new WrapPanel();
         foreach(string id in DeskSpaceAppearanceV148.ValidDonutStyles)
         {
@@ -516,20 +554,20 @@ internal sealed class DeskSpaceSettingsStudioV148:Window
             var b=Button(DeskSpaceDonutThemeV380.FriendlyStyleName(cap),()=>{
                 DeskSpaceAppearanceV148.ApplyDonutPresetDefaults(draft,cap);
                 ThemePageRefresh();
-            });
-            DeskSpaceDesignV283.Button(b,string.Equals(draft.DonutStyle,cap,StringComparison.OrdinalIgnoreCase));
+            },palette);
+            DeskSpaceDesignV283.Button(b,string.Equals(draft.DonutStyle,cap,StringComparison.OrdinalIgnoreCase),palette);
             donutStyles.Children.Add(b);
         }
-        body.Children.Add(donutStyles);
+        leftControls.Children.Add(donutStyles);
 
-        body.Children.Add(Caption("Mix style layers (combine any 2–3+ at once)"));
+        leftControls.Children.Add(Caption("Mix style layers (combine any 2–3+ at once)",palette));
         var mixPanel=new WrapPanel{Margin=new Thickness(0,0,0,4)};
         void AddMixCheck(string label,bool isOn,Action<bool> onSet)
         {
             var cb=new CheckBox{
                 Content=label,IsChecked=isOn,FontSize=12,Margin=new Thickness(0,2,14,6),
                 Cursor=System.Windows.Input.Cursors.Hand,
-                Foreground=DeskSpaceDesignV283.Solid(DeskSpaceDesignV283.Current.Text)};
+                Foreground=DeskSpaceDesignV283.Solid(palette.Text)};
             cb.Checked+=(_,_)=>{onSet(true);Draw();};
             cb.Unchecked+=(_,_)=>{onSet(false);Draw();};
             mixPanel.Children.Add(cb);
@@ -539,9 +577,9 @@ internal sealed class DeskSpaceSettingsStudioV148:Window
         AddMixCheck("Floating Petals Gaps",draft.MixFloatingGaps,v=>draft.MixFloatingGaps=v);
         AddMixCheck("Aurora Depth Gradient",draft.MixAuroraGradient,v=>draft.MixAuroraGradient=v);
         AddMixCheck("Minimal Wireframe",draft.MixWireframe,v=>draft.MixWireframe=v);
-        body.Children.Add(mixPanel);
+        leftControls.Children.Add(mixPanel);
 
-        body.Children.Add(Caption("Open transition & motion effects"));
+        leftControls.Children.Add(Caption("Open transition & motion effects",palette));
         var transWrap=new WrapPanel();
         foreach(string tr in DeskSpaceAppearanceV148.ValidTransitions)
         {
@@ -550,53 +588,53 @@ internal sealed class DeskSpaceSettingsStudioV148:Window
                 draft.OpenTransition=capTr;
                 ThemePageRefresh();
                 PlayPreviewTransition();
-            });
-            DeskSpaceDesignV283.Button(b,string.Equals(draft.OpenTransition,capTr,StringComparison.OrdinalIgnoreCase));
+            },palette);
+            DeskSpaceDesignV283.Button(b,string.Equals(draft.OpenTransition,capTr,StringComparison.OrdinalIgnoreCase),palette);
             transWrap.Children.Add(b);
         }
-        var replay=Button("↻ Replay transition",PlayPreviewTransition);
+        var replay=Button("↻ Replay transition",PlayPreviewTransition,palette);
         transWrap.Children.Add(replay);
-        body.Children.Add(transWrap);
+        leftControls.Children.Add(transWrap);
 
         var motionPanel=new WrapPanel{Margin=new Thickness(0,4,0,4)};
-        AddMotionCheck(motionPanel,"Radial Hover Lift",draft.MotionHoverLift,v=>draft.MotionHoverLift=v);
-        AddMotionCheck(motionPanel,"Hover Accent Glow",draft.MotionHoverGlow,v=>draft.MotionHoverGlow=v);
-        AddMotionCheck(motionPanel,"Staggered Sector Ripple",draft.MotionStaggerRipple,v=>{draft.MotionStaggerRipple=v;PlayPreviewTransition();});
-        AddMotionCheck(motionPanel,"Fluid Scroll Glide",draft.MotionScrollGlide,v=>draft.MotionScrollGlide=v);
-        body.Children.Add(motionPanel);
+        AddMotionCheck(motionPanel,"Radial Hover Lift",draft.MotionHoverLift,v=>draft.MotionHoverLift=v,palette);
+        AddMotionCheck(motionPanel,"Hover Accent Glow",draft.MotionHoverGlow,v=>draft.MotionHoverGlow=v,palette);
+        AddMotionCheck(motionPanel,"Staggered Sector Ripple",draft.MotionStaggerRipple,v=>{draft.MotionStaggerRipple=v;PlayPreviewTransition();},palette);
+        AddMotionCheck(motionPanel,"Fluid Scroll Glide",draft.MotionScrollGlide,v=>draft.MotionScrollGlide=v,palette);
+        leftControls.Children.Add(motionPanel);
 
-        body.Children.Add(Caption("Base surface tone & appearance"));
+        leftControls.Children.Add(Caption("Base surface tone & appearance",palette));
         var types=new WrapPanel();
         foreach(var (label,val) in new[]{("Modern · immersive","Modern"),("Soft pastel","Soft"),("Material tonal","Material")})
         {
             string cap=val;
-            var b=Button(label,()=>{draft.Style=cap;ThemePageRefresh();});
-            DeskSpaceDesignV283.Button(b,string.Equals(draft.Style,cap,StringComparison.OrdinalIgnoreCase));
+            var b=Button(label,()=>{draft.Style=cap;ThemePageRefresh();},palette);
+            DeskSpaceDesignV283.Button(b,string.Equals(draft.Style,cap,StringComparison.OrdinalIgnoreCase),palette);
             types.Children.Add(b);
         }
-        body.Children.Add(types);
+        leftControls.Children.Add(types);
         var modes=new WrapPanel{Margin=new Thickness(0,2,0,0)};
         foreach(var type in new[]{"System","Light","Dark"}){
             var local=type;
-            var b=Button(type,()=>{draft.Mode=local;ThemePageRefresh();});
-            DeskSpaceDesignV283.Button(b,string.Equals(draft.Mode,local,StringComparison.OrdinalIgnoreCase));
+            var b=Button(type,()=>{draft.Mode=local;ThemePageRefresh();},palette);
+            DeskSpaceDesignV283.Button(b,string.Equals(draft.Mode,local,StringComparison.OrdinalIgnoreCase),palette);
             modes.Children.Add(b);
         }
-        body.Children.Add(modes);
-        body.Children.Add(Caption("Accent colour"));
-        var swatches=new WrapPanel();
+        leftControls.Children.Add(modes);
+
+        leftControls.Children.Add(Caption("Accent colour",palette));
+        var swatches=new WrapPanel{Margin=new Thickness(0,0,0,4)};
         foreach(var hex in Swatches){
             var colour=hex;
-            var b=Button(hex==draft.Accent?"✓":"●",()=>{
-                draft.Accent=colour;ThemePageRefresh();});
-            b.Width=52;b.Height=43;b.Foreground=Brushes.White;
-            b.Background=new SolidColorBrush((Color)ColorConverter.ConvertFromString(hex));
-            swatches.Children.Add(b);
+            var swatchColor=(Color)ColorConverter.ConvertFromString(hex);
+            bool selected=string.Equals(hex,draft.Accent,StringComparison.OrdinalIgnoreCase);
+            swatches.Children.Add(DeskSpaceFluentBackdropV380.CreateSwatchButton(
+                swatchColor,selected,()=>{draft.Accent=colour;ThemePageRefresh();},hex));
         }
-        body.Children.Add(swatches);
-        var custom=new TextBox{Text=draft.Accent,Width=145,
+        leftControls.Children.Add(swatches);
+        var custom=new TextBox{Text=draft.Accent,Width=155,
             HorizontalAlignment=HorizontalAlignment.Left,Margin=new Thickness(0,5,0,7)};
-        DeskSpaceDesignV283.Input(custom);
+        DeskSpaceDesignV283.Input(custom,palette);
         custom.LostFocus+=(_,_)=>{
             try{
                 if(DeskSpaceAppearanceV148.TryColor(custom.Text,out _)){
@@ -604,21 +642,32 @@ internal sealed class DeskSpaceSettingsStudioV148:Window
                 }else{custom.Text=draft.Accent;status.Text="Use a colour like #7364D3.";}
             }catch(Exception ex){DeskSpaceSettingsDiagnosticsV151.Report("Accent colour",ex);}
         };
-        body.Children.Add(custom);
-        body.Children.Add(Slider("Widget opacity",.65,1,draft.Opacity,
-            v=>draft.Opacity=v,v=>$"{v:P0}"));
-        body.Children.Add(Slider("Colour softness",0,32,draft.Softness,
-            v=>{draft.Softness=(int)v;Draw();},v=>$"{v:0}"));
-        body.Children.Add(Caption("Live main + sub-donut preview"));
+        leftControls.Children.Add(custom);
+        leftControls.Children.Add(Slider("Widget opacity",.65,1,draft.Opacity,
+            v=>draft.Opacity=v,v=>$"{v:P0}",palette));
+        leftControls.Children.Add(Slider("Colour softness",0,32,draft.Softness,
+            v=>{draft.Softness=(int)v;Draw();},v=>$"{v:0}",palette));
+
+        Grid.SetColumn(leftControls,0);
+        split.Children.Add(leftControls);
+
+        var rightPreview=new StackPanel{VerticalAlignment=VerticalAlignment.Top};
+        rightPreview.Children.Add(Caption("Live main + sub-donut preview",palette));
         if(donut.Parent is Panel previous)previous.Children.Remove(donut);
-        body.Children.Add(DeskSpaceDesignV283.Card(donut));Draw();
+        rightPreview.Children.Add(DeskSpaceDesignV283.Card(donut,palette));
+        Grid.SetColumn(rightPreview,2);
+        split.Children.Add(rightPreview);
+
+        body.Children.Add(split);
+        Draw();
     }
-    private void AddMotionCheck(WrapPanel host,string label,bool isOn,Action<bool> onSet)
+    private void AddMotionCheck(WrapPanel host,string label,bool isOn,Action<bool> onSet,DeskSpaceDesignV283.Palette? palette=null)
     {
+        var p=palette??DraftPalette();
         var cb=new CheckBox{
             Content=label,IsChecked=isOn,FontSize=12,Margin=new Thickness(0,2,14,6),
             Cursor=System.Windows.Input.Cursors.Hand,
-            Foreground=DeskSpaceDesignV283.Solid(DeskSpaceDesignV283.Current.Text)};
+            Foreground=DeskSpaceDesignV283.Solid(p.Text)};
         cb.Checked+=(_,_)=>onSet(true);
         cb.Unchecked+=(_,_)=>onSet(false);
         host.Children.Add(cb);
@@ -630,10 +679,11 @@ internal sealed class DeskSpaceSettingsStudioV148:Window
     }
     private void ThemePageRefresh(){Navigate("Theme");}
     private static FrameworkElement Slider(string label,double min,double max,
-        double value,Action<double> changed,Func<double,string> display)
+        double value,Action<double> changed,Func<double,string> display,DeskSpaceDesignV283.Palette? palette=null)
     {
+        var p=palette??DeskSpaceDesignV283.Current;
         var stack=new StackPanel{Margin=new Thickness(0,7,16,14)};
-        var text=new TextBlock{Text=label+" · "+display(value),Margin=new Thickness(0,0,0,4)};
+        var text=new TextBlock{Text=label+" · "+display(value),Foreground=DeskSpaceDesignV283.Solid(p.Text),Margin=new Thickness(0,0,0,4)};
         var slider=new System.Windows.Controls.Slider{Minimum=min,Maximum=max,Value=value,Width=370,
             HorizontalAlignment=HorizontalAlignment.Left};
         slider.ValueChanged+=(_,_)=>{
@@ -646,54 +696,69 @@ internal sealed class DeskSpaceSettingsStudioV148:Window
     }
     private void DisplaysPage()
     {
-        body.Children.Add(new TextBlock{
+        var palette=DraftPalette();
+        var modeInner=new StackPanel();
+        modeInner.Children.Add(new TextBlock{
             Text="Show the DeskSpace donut on one monitor or on every connected "+
                 "monitor of this Windows computer. All widgets use the same "+
                 "saved information and Excel mappings.",
-            TextWrapping=TextWrapping.Wrap,Foreground=Brushes.Gray});
-        body.Children.Add(Caption("Widget display mode"));
-        body.Children.Add(Button(
+            TextWrapping=TextWrapping.Wrap,Foreground=DeskSpaceDesignV283.Solid(palette.Muted)});
+        modeInner.Children.Add(Caption("Widget display mode",palette));
+        var modeBtns=new WrapPanel();
+        modeBtns.Children.Add(Button(
             (showEveryMonitorDraft?"○ ":"● ")+"Only my current monitor",
-            ()=>{showEveryMonitorDraft=false;Navigate("Displays");}));
-        body.Children.Add(Button(
+            ()=>{showEveryMonitorDraft=false;Navigate("Displays");},palette));
+        modeBtns.Children.Add(Button(
             (showEveryMonitorDraft?"● ":"○ ")+"Every connected monitor",
-            ()=>{showEveryMonitorDraft=true;Navigate("Displays");}));
+            ()=>{showEveryMonitorDraft=true;Navigate("Displays");},palette));
+        modeInner.Children.Add(modeBtns);
+        var modeCard=DeskSpaceDesignV283.Card(modeInner,palette);
+        modeCard.Margin=new Thickness(0,0,0,12);
+        body.Children.Add(modeCard);
+
         var monitors=System.Windows.Forms.Screen.AllScreens;
-        body.Children.Add(Caption("Connected displays ("+monitors.Length+")"));
+        body.Children.Add(Caption("Connected displays ("+monitors.Length+")",palette));
         body.Children.Add(Button(
             "Save actual monitor / DPI diagnostic to Downloads",()=>{
                 var output=DeskSpaceDpiAuditV285.SaveToDownloads();
                 status.Text="Monitor and DPI report saved: "+output;
             }));
+        var monList=new StackPanel();
         foreach(var screen in monitors)
         {
-            body.Children.Add(new TextBlock{
+            monList.Children.Add(new TextBlock{
                 Text=(screen.Primary?"Primary · ":"Display · ")+
                     screen.DeviceName+" — "+screen.Bounds.Width+" × "+
-                    screen.Bounds.Height,
-                Margin=new Thickness(0,3,0,6),
+                    screen.Bounds.Height+" (Work: "+screen.WorkingArea.Width+" × "+screen.WorkingArea.Height+")",
+                Foreground=DeskSpaceDesignV283.Solid(palette.Text),
+                Margin=new Thickness(0,3,0,5),
                 TextWrapping=TextWrapping.Wrap});
         }
+        var monCard=DeskSpaceDesignV283.Card(monList,palette);
+        body.Children.Add(monCard);
         body.Children.Add(new TextBlock{
             Text="Click Apply changes to save. DeskSpace automatically reconciles "+
                 "monitors when screens connect or disconnect. The main donut and "+
                 "the Windows auto-updater stay under a single host.",
-            Margin=new Thickness(0,12,0,8),Foreground=Brushes.Gray,
+            Margin=new Thickness(0,12,0,8),Foreground=DeskSpaceDesignV283.Solid(palette.Muted),
             TextWrapping=TextWrapping.Wrap});
     }
     private void PresetsPage()
     {
+        var palette=DraftPalette();
         body.Children.Add(new TextBlock{Text=
             "Save and recall themes and widget size. Existing workspace profiles "+
             "continue to store centre mode, weather choice and pinned applications "+
             "without storing notes, Excel data or passwords.",
-            TextWrapping=TextWrapping.Wrap,Foreground=Brushes.Gray});
-        body.Children.Add(Caption("Visual presets"));
-        var name=new TextBox{Text="My DeskSpace",Width=270,
-            HorizontalAlignment=HorizontalAlignment.Left,Margin=new Thickness(0,7,0,7)};
-        DeskSpaceDesignV283.Input(name);
-        body.Children.Add(name);
-        body.Children.Add(Button("Save current appearance",()=>{
+            TextWrapping=TextWrapping.Wrap,Foreground=DeskSpaceDesignV283.Solid(palette.Muted)});
+
+        var visualInner=new StackPanel();
+        visualInner.Children.Add(Caption("Visual presets",palette));
+        var name=new TextBox{Text="My DeskSpace",Width=280,
+            HorizontalAlignment=HorizontalAlignment.Left,Margin=new Thickness(0,6,0,8)};
+        DeskSpaceDesignV283.Input(name,palette);
+        visualInner.Children.Add(name);
+        visualInner.Children.Add(Button("Save current appearance",()=>{
             try{
                 DeskSpaceAppearancePresetsV148.Save(new DeskSpaceVisualPresetV148{
                     Name=name.Text.Trim(),Style=draft.Style,Mode=draft.Mode,
@@ -707,10 +772,11 @@ internal sealed class DeskSpaceSettingsStudioV148:Window
                     MotionScrollGlide=draft.MotionScrollGlide});
                 Navigate("Presets");status.Text="Appearance preset saved.";
             }catch(Exception ex){status.Text=ex.Message;}
-        }));
+        },palette));
+        var presetsWrap=new WrapPanel{Margin=new Thickness(0,6,0,0)};
         foreach(var preset in DeskSpaceAppearancePresetsV148.Load()){
             var item=preset;
-            body.Children.Add(Button(item.Name+" · "+DeskSpaceDonutThemeV380.FriendlyStyleName(item.DonutStyle)+" · "+item.Accent,()=>{
+            presetsWrap.Children.Add(Button(item.Name+" · "+DeskSpaceDonutThemeV380.FriendlyStyleName(item.DonutStyle)+" · "+item.Accent,()=>{
                 draft.Style=item.Style;draft.Mode=item.Mode;draft.Accent=item.Accent;
                 draft.Scale=item.Scale;draft.Opacity=item.Opacity;draft.Softness=item.Softness;
                 draft.DonutStyle=item.DonutStyle;draft.OpenTransition=item.OpenTransition;
@@ -721,33 +787,46 @@ internal sealed class DeskSpaceSettingsStudioV148:Window
                 draft.MotionScrollGlide=item.MotionScrollGlide;
                 Apply();
                 status.Text="Applied preset "+item.Name+".";
-            }));
+            },palette));
         }
-        body.Children.Add(Caption("Existing workspace layouts"));
-        body.Children.Add(Button("Save current workspace profile",()=>{
+        visualInner.Children.Add(presetsWrap);
+        var visualCard=DeskSpaceDesignV283.Card(visualInner,palette);
+        visualCard.Margin=new Thickness(0,10,0,12);
+        body.Children.Add(visualCard);
+
+        var profInner=new StackPanel();
+        profInner.Children.Add(Caption("Existing workspace layouts",palette));
+        profInner.Children.Add(Button("Save current workspace profile",()=>{
             try{
                 var profile=DeskSpaceWorkspaceProfilesV85.Capture(name.Text,settings);
                 DeskSpaceWorkspaceProfilesV85.Save(profile);
                 Navigate("Presets");status.Text="Workspace profile saved.";
             }catch(Exception ex){status.Text=ex.Message;}
-        }));
+        },palette));
+        var profWrap=new WrapPanel{Margin=new Thickness(0,6,0,0)};
         foreach(var profile in DeskSpaceWorkspaceProfilesV85.Load().Where(p=>p!=null &&
             !string.IsNullOrWhiteSpace(p.Name))){
             var selected=profile;
-            body.Children.Add(Button("Apply layout · "+selected.Name,()=>{
+            profWrap.Children.Add(Button("Apply layout · "+selected.Name,()=>{
                 try{DeskSpaceWorkspaceProfilesV85.Apply(selected,settings);
                     refresh();Navigate("Presets");status.Text="Layout profile applied.";}
                 catch(Exception ex){status.Text=ex.Message;}
-            }));
+            },palette));
         }
+        profInner.Children.Add(profWrap);
+        body.Children.Add(DeskSpaceDesignV283.Card(profInner,palette));
     }
     private void GeneralPage()
     {
-        body.Children.Add(new TextBlock{Text=
+        var palette=DraftPalette();
+        var inner=new StackPanel();
+        inner.Children.Add(new TextBlock{Text=
             "The existing DeskSpace general settings remain intact: "+
             "Windows startup, weather, visibility, and centre mode.",
-            TextWrapping=TextWrapping.Wrap});
-        body.Children.Add(Button("Open existing general settings",general));
+            Foreground=DeskSpaceDesignV283.Solid(palette.Muted),
+            TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,0,0,12)});
+        inner.Children.Add(Button("Open existing general settings",general,palette));
+        body.Children.Add(DeskSpaceDesignV283.Card(inner,palette));
     }
     private void MovePin(int direction)
     {

@@ -122,9 +122,380 @@ if((Get-FileHash $clipSrc -Algorithm SHA256).Hash -ne
     throw 'R377 DeskSpaceExcelClipboardV39 copy hash mismatch'
 }
 
-# --- Part B: Patch DeskSpaceExcelBridgeV16.cs (explicit clipboard preview/apply) ---
+# --- Part B: Patch DeskSpaceExcelBridgeV16.cs (ROT/busy COM/backup/shortcut fixes + explicit clipboard preview/apply) ---
 $bridgePath='DeskSpace_Windows_R1/DeskSpace/DeskSpaceExcelBridgeV16.cs'
 Begin-Patch $bridgePath
+Swap-R377 @'
+    [DllImport("user32.dll")]
+    private static extern bool EnumWindows(WindowEnumerator callback,IntPtr arg);
+    [DllImport("user32.dll",CharSet=CharSet.Unicode)]
+    private static extern int GetClassName(IntPtr hwnd,
+        System.Text.StringBuilder output,int length);
+    private delegate bool WindowEnumerator(IntPtr hwnd,IntPtr arg);
+
+    private static dynamic Excel()
+    {
+        var apps=new Dictionary<long,object>();
+        // ROT ProgID is a fallback; multiple Excel instances can run
+        // simultaneously and it can resolve an unrelated workbook.
+        try
+        {
+            CLSIDFromProgID("Excel.Application",out var classId);
+            GetActiveObject(ref classId,IntPtr.Zero,out var first);
+            RegisterExcelApp(first,apps);
+        }
+        catch(COMException){}
+        catch(InvalidOperationException){}
+        try
+        {
+            if(GetRunningObjectTable(0,out var rot)==0 &&
+                CreateBindCtx(0,out var ctx)==0)
+            {
+                rot.EnumRunning(out var enumeration);
+                var item=new System.Runtime.InteropServices.ComTypes.IMoniker[1];
+                int limit=0;
+                while(limit++<300 && enumeration.Next(1,item,IntPtr.Zero)==0)
+                {
+                    try
+                    {
+                        item[0].GetDisplayName(ctx,null,out string name);
+                        if(!System.Text.RegularExpressions.Regex.IsMatch(name,
+                            @"\.(xlsx|xlsm|xlsb|xls)(!.*)?$",
+                            System.Text.RegularExpressions.RegexOptions.IgnoreCase))
+                            continue;
+                        rot.GetObject(item[0],out object running);
+                        dynamic workbook=running;
+                        RegisterExcelApp((object)workbook.Application,apps);
+                    }
+                    catch(COMException){}
+                    catch(InvalidCastException){}
+                    catch(Microsoft.CSharp.RuntimeBinder.RuntimeBinderException){}
+                }
+            }
+        }
+        catch(COMException){}
+        catch(InvalidOperationException){}
+        if(apps.Count==0)
+            throw new InvalidOperationException(
+                "Could not connect to the already opened Excel workbook. "+
+                "Open the workbook in Microsoft Excel, select its cells and "+
+                "return to DeskSpace. Excel and DeskSpace must run at the "+
+                "same Windows privilege level.");
+
+        // EnumWindows enumerates visible top-level windows in Z order.
+        // After clicking DeskSpace, the most recently used Excel window is
+        // normally the topmost XLMAIN window behind DeskSpace.
+        var ranks=new Dictionary<long,int>();
+        EnumWindows((hwnd,_)=>{
+            var text=new System.Text.StringBuilder(90);
+            if(GetClassName(hwnd,text,text.Capacity)>0 &&
+                text.ToString()=="XLMAIN")ranks[hwnd.ToInt64()]=ranks.Count;
+            return true;
+        },IntPtr.Zero);
+        foreach(var candidate in apps.OrderBy(x=>ranks.TryGetValue(x.Key,
+            out var rank)?rank:int.MaxValue))
+        {
+            try
+            {
+                dynamic app=candidate.Value;
+                if(app.ActiveWorkbook==null || app.ActiveWindow==null)continue;
+                dynamic selection=app.ActiveWindow.RangeSelection;
+                if((int)selection.Row<1 || (int)selection.Column<1)continue;
+                return app;
+            }
+            catch(COMException){}
+            catch(Microsoft.CSharp.RuntimeBinder.RuntimeBinderException){}
+        }
+        throw new InvalidOperationException(
+            "Excel is running, but no selectable worksheet range could be "+
+            "identified. Click the target worksheet and highlight its cells.");
+    }
+    private static void RegisterExcelApp(object appObject,
+        Dictionary<long,object> apps)
+    {
+        try
+        {
+            dynamic app=appObject;
+            long hwnd=Convert.ToInt64((object)app.Hwnd,
+                CultureInfo.InvariantCulture);
+            if(hwnd!=0 && !apps.ContainsKey(hwnd))apps.Add(hwnd,appObject);
+        }
+        catch(COMException){}
+        catch(Microsoft.CSharp.RuntimeBinder.RuntimeBinderException){}
+    }
+'@ @'
+    [DllImport("user32.dll")]
+    private static extern bool EnumWindows(WindowEnumerator callback,IntPtr arg);
+    [DllImport("user32.dll",CharSet=CharSet.Unicode)]
+    private static extern int GetClassName(IntPtr hwnd,
+        System.Text.StringBuilder output,int length);
+    private delegate bool WindowEnumerator(IntPtr hwnd,IntPtr arg);
+
+    internal static bool IsExcelRotMonikerName(string? name)
+    {
+        if(string.IsNullOrWhiteSpace(name))return false;
+        return System.Text.RegularExpressions.Regex.IsMatch(name,
+            @"(?:\.(?:xlsx|xlsm|xlsb|xls|xltx|xltm|xla|xlam|csv|tsv|ods)|(?:^|[\\/:!])(?:Book|Sheet)\d+)(?:!.*)?$",
+            System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+    }
+
+    private static bool IsTransientBusyCom(COMException ex)
+    {
+        uint hr=unchecked((uint)ex.HResult);
+        return hr==0x80010001 || hr==0x8001010A || hr==0x800AC472;
+    }
+
+    private static dynamic Excel()
+    {
+        var apps=new Dictionary<long,object>();
+        // ROT ProgID is a fallback; multiple Excel instances can run
+        // simultaneously and it can resolve an unrelated workbook.
+        try
+        {
+            CLSIDFromProgID("Excel.Application",out var classId);
+            GetActiveObject(ref classId,IntPtr.Zero,out var first);
+            RegisterExcelApp(first,apps);
+        }
+        catch(COMException ex) when (IsTransientBusyCom(ex)){throw;}
+        catch(COMException){}
+        catch(InvalidOperationException){}
+        try
+        {
+            if(GetRunningObjectTable(0,out var rot)==0 &&
+                CreateBindCtx(0,out var ctx)==0)
+            {
+                rot.EnumRunning(out var enumeration);
+                var item=new System.Runtime.InteropServices.ComTypes.IMoniker[1];
+                int limit=0;
+                while(limit++<1000 && enumeration.Next(1,item,IntPtr.Zero)==0)
+                {
+                    try
+                    {
+                        item[0].GetDisplayName(ctx,null,out string name);
+                        if(!IsExcelRotMonikerName(name))
+                            continue;
+                        rot.GetObject(item[0],out object running);
+                        dynamic workbook=running;
+                        RegisterExcelApp((object)workbook.Application,apps);
+                    }
+                    catch(COMException ex) when (IsTransientBusyCom(ex)){throw;}
+                    catch(COMException){}
+                    catch(InvalidCastException){}
+                    catch(Microsoft.CSharp.RuntimeBinder.RuntimeBinderException){}
+                }
+            }
+        }
+        catch(COMException ex) when (IsTransientBusyCom(ex)){throw;}
+        catch(COMException){}
+        catch(InvalidOperationException){}
+        if(apps.Count==0)
+            throw new InvalidOperationException(
+                "Could not connect to the already opened Excel workbook. "+
+                "Open the workbook in Microsoft Excel, select its cells and "+
+                "return to DeskSpace. Excel and DeskSpace must run at the "+
+                "same Windows privilege level.");
+
+        // EnumWindows enumerates visible top-level windows in Z order.
+        // After clicking DeskSpace, the most recently used Excel window is
+        // normally the topmost XLMAIN window behind DeskSpace.
+        var ranks=new Dictionary<long,int>();
+        EnumWindows((hwnd,_)=>{
+            var text=new System.Text.StringBuilder(90);
+            if(GetClassName(hwnd,text,text.Capacity)>0 &&
+                text.ToString()=="XLMAIN")ranks[hwnd.ToInt64()]=ranks.Count;
+            return true;
+        },IntPtr.Zero);
+        foreach(var candidate in apps.OrderBy(x=>ranks.TryGetValue(x.Key,
+            out var rank)?rank:int.MaxValue))
+        {
+            try
+            {
+                dynamic app=candidate.Value;
+                if(app.ActiveWorkbook==null || app.ActiveWindow==null)continue;
+                dynamic selection=app.ActiveWindow.RangeSelection;
+                if((int)selection.Row<1 || (int)selection.Column<1)continue;
+                return app;
+            }
+            catch(COMException ex) when (IsTransientBusyCom(ex)){throw;}
+            catch(COMException){}
+            catch(Microsoft.CSharp.RuntimeBinder.RuntimeBinderException){}
+        }
+        throw new InvalidOperationException(
+            "Excel is running, but no selectable worksheet range could be "+
+            "identified. Click the target worksheet and highlight its cells.");
+    }
+    private static void RegisterExcelApp(object appObject,
+        Dictionary<long,object> apps)
+    {
+        try
+        {
+            dynamic app=appObject;
+            long hwnd=Convert.ToInt64((object)app.Hwnd,
+                CultureInfo.InvariantCulture);
+            if(hwnd!=0 && !apps.ContainsKey(hwnd))apps.Add(hwnd,appObject);
+        }
+        catch(COMException ex) when (IsTransientBusyCom(ex)){throw;}
+        catch(COMException){}
+        catch(Microsoft.CSharp.RuntimeBinder.RuntimeBinderException){}
+    }
+'@ 'ROT moniker expansion, limit 1000, and transient busy COM retry'
+
+Swap-R377 @'
+    [DllImport("user32.dll")]
+    private static extern bool SetForegroundWindow(IntPtr handle);
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetForegroundWindow();
+'@ @'
+    [DllImport("user32.dll")]
+    private static extern bool SetForegroundWindow(IntPtr handle);
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")]
+    private static extern bool IsIconic(IntPtr handle);
+    [DllImport("user32.dll")]
+    private static extern bool ShowWindow(IntPtr handle,int cmdShow);
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetAncestor(IntPtr handle,uint flags);
+'@ 'Add IsIconic, ShowWindow, GetAncestor P/Invokes for Excel focus activation'
+
+Swap-R377 @'
+    public static bool ExcelCopyActive()
+    {
+        try{
+            dynamic app=Excel();
+            var state=(object?)app.CutCopyMode;
+            return state!=null && Convert.ToInt32(state,
+                CultureInfo.InvariantCulture)==1;
+        }
+        catch{return false;}
+    }
+'@ @'
+    public static bool ExcelCopyActive()
+    {
+        try{
+            dynamic app=Excel();
+            var state=(object?)app.CutCopyMode;
+            if(state==null)return false;
+            int mode=Convert.ToInt32(state,CultureInfo.InvariantCulture);
+            return mode==1 || mode==2;
+        }
+        catch{return false;}
+    }
+'@ 'accept both xlCopy and xlCut in ExcelCopyActive'
+
+Swap-R377 @'
+        // Capture physical Excel styles and formula metadata from the
+        // actual range. The visual deliberately stores NO old input values.
+        entry.SheetVisualV101=DeskSpaceExcelVisualCaptureV101.Capture(range);
+        // A formatting template stores the SELECTED PHYSICAL CELLS, their
+        // geometry, dimensions and direct styles, even if their values are
+        // all blank. The previous heuristic rejected legitimate empty
+        // formats (alignment, underline, row height, or default styles).
+        // Never require source values or artificial placeholder records.
+        if(entry.SheetVisualV101.Cells.Count!=rows*cols ||
+           entry.SheetVisualV101.Rows!=rows ||
+           entry.SheetVisualV101.Columns!=cols)
+            throw new InvalidDataException(
+                "Incomplete formatting-only Excel capture; nothing saved.");
+        return entry;
+'@ @'
+        // Capture physical Excel styles and formula metadata from the
+        // actual range. The visual deliberately stores NO old input values.
+        bool formattingOnlyCapture=!includeFormulas &&
+            entry.Cells.All(c=>c.ValueKind=="blank");
+        try
+        {
+            entry.SheetVisualV101=DeskSpaceExcelVisualCaptureV101.Capture(range);
+            if(entry.SheetVisualV101.Cells.Count!=rows*cols ||
+               entry.SheetVisualV101.Rows!=rows ||
+               entry.SheetVisualV101.Columns!=cols)
+            {
+                if(formattingOnlyCapture)
+                    throw new InvalidDataException(
+                        "Incomplete formatting-only Excel capture; nothing saved.");
+                entry.SheetVisualV101=null;
+            }
+        }
+        catch(InvalidDataException) when (formattingOnlyCapture){throw;}
+        catch when (!formattingOnlyCapture){entry.SheetVisualV101=null;}
+        return entry;
+'@ 'tolerate incomplete visual capture on non-blank/formula captures'
+
+Swap-R377 @'
+        var preview=new DeskSpaceExcelProposalV16 {
+            StartRow=r,StartColumn=c,SheetName=Text(sheet.Name),
+            WorkbookFullName=Text(app.ActiveWorkbook.FullName),
+            Verified=verified,Reason=reason,
+            UsedReferenceSignatureV120=!useSelection
+        };
+        foreach(var source in entry.Cells)
+        {
+            int destRow=r+source.RowOffset,destCol=c+source.ColumnOffset;
+            dynamic cell=sheet.Cells[destRow,destCol];
+'@ @'
+        var preview=new DeskSpaceExcelProposalV16 {
+            StartRow=r,StartColumn=c,SheetName=Text(sheet.Name),
+            WorkbookFullName=Text(app.ActiveWorkbook.FullName),
+            Verified=verified,Reason=reason,
+            UsedReferenceSignatureV120=!useSelection
+        };
+        if(!verified || r<1 || c<1)return preview;
+        foreach(var source in entry.Cells)
+        {
+            int destRow=r+source.RowOffset,destCol=c+source.ColumnOffset;
+            if(destRow<1||destCol<1)continue;
+            dynamic cell=sheet.Cells[destRow,destCol];
+'@ 'guard unverified or zero-origin preview before indexing sheet.Cells'
+
+Swap-R377 @'
+        // Save an independent workbook backup before *any* COM edits.
+        var folder=Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "DeskSpace","ExcelBackups");
+        Directory.CreateDirectory(folder);
+        var ext=Path.GetExtension(Text(app.ActiveWorkbook.Name));
+        if(string.IsNullOrEmpty(ext))ext=".xlsx";
+        var backup=Path.Combine(folder,"Excel_before_autofill_"+
+            DateTime.Now.ToString("yyyyMMdd_HHmmss_fff")+ext);
+        app.ActiveWorkbook.SaveCopyAs(backup);
+        if(!File.Exists(backup)||new FileInfo(backup).Length==0)
+            throw new IOException("Excel backup was not created. Nothing was changed.");
+'@ @'
+        // Save an independent workbook backup before *any* COM edits.
+        var backup=TrySaveWorkbookBackupV377(app,preview,"Excel_before_autofill_");
+'@ 'use resilient backup helper in Apply'
+
+Swap-R377 @'
+                    dynamic excelWindow=app.ActiveWindow;
+                    excelWindow.Activate();
+                    IntPtr excelHwnd=new IntPtr((int)app.Hwnd);
+                    SetForegroundWindow(excelHwnd);
+                    if(GetForegroundWindow()!=excelHwnd)
+                        throw new InvalidOperationException(
+                            "Activate Excel on this PC before using keyboard "+
+                            "mappings. No keys were sent elsewhere.");
+'@ @'
+                    dynamic excelWindow=app.ActiveWindow;
+                    excelWindow.Activate();
+                    IntPtr excelHwnd=new IntPtr(Convert.ToInt64((object)app.Hwnd,
+                        CultureInfo.InvariantCulture));
+                    if(IsIconic(excelHwnd))ShowWindow(excelHwnd,9);
+                    SetForegroundWindow(excelHwnd);
+                    bool focused=false;
+                    for(int w=0;w<8;w++)
+                    {
+                        var fg=GetForegroundWindow();
+                        if(fg==excelHwnd || GetAncestor(fg,2)==excelHwnd)
+                        {focused=true;break;}
+                        System.Threading.Thread.Sleep(50);
+                        SetForegroundWindow(excelHwnd);
+                    }
+                    if(!focused)
+                        throw new InvalidOperationException(
+                            "Activate Excel on this PC before using keyboard "+
+                            "mappings. No keys were sent elsewhere.");
+'@ '64-bit Hwnd restore and 400ms GetAncestor foreground wait in Apply'
+
 Swap-R377 @'
         // Don't auto-save. User may inspect the workbook and save when ready.
         return backup;
@@ -206,6 +577,50 @@ Swap-R377 @'
         return TypedValue(cell);
     }
 
+    private static string TrySaveWorkbookBackupV377(
+        dynamic app,DeskSpaceExcelProposalV16 preview,string prefix)
+    {
+        var folder=Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "DeskSpace","ExcelBackups");
+        Directory.CreateDirectory(folder);
+        var stamp=DateTime.Now.ToString("yyyyMMdd_HHmmss_fff");
+        var wbName=Text(app.ActiveWorkbook.Name);
+        var ext=Path.GetExtension(wbName);
+        if(string.IsNullOrEmpty(ext))ext=".xlsx";
+        var candidates=string.Equals(ext,".xlsx",StringComparison.OrdinalIgnoreCase)
+            ? new[]{ Path.Combine(folder,prefix+stamp+ext) }
+            : new[]{ Path.Combine(folder,prefix+stamp+ext), Path.Combine(folder,prefix+stamp+".xlsx") };
+        foreach(var candidate in candidates)
+        {
+            try
+            {
+                app.ActiveWorkbook.SaveCopyAs(candidate);
+                if(File.Exists(candidate) && new FileInfo(candidate).Length>0)
+                    return candidate;
+            }
+            catch(COMException){}
+            catch(IOException){}
+            catch(UnauthorizedAccessException){}
+            catch(Microsoft.CSharp.RuntimeBinder.RuntimeBinderException){}
+        }
+        var jsonPath=Path.Combine(folder,prefix+stamp+".json");
+        var payload=new {
+            Workbook=wbName,
+            Sheet=preview.SheetName,
+            StartRow=preview.StartRow,
+            StartColumn=preview.StartColumn,
+            SavedAt=DateTimeOffset.Now,
+            Cells=preview.Changes.Where(c=>c.CanApply).Select(c=>new {
+                c.Row,c.Column,c.CellAddress,c.PreviousRaw,c.NewValue
+            }).ToArray()
+        };
+        File.WriteAllText(jsonPath,System.Text.Json.JsonSerializer.Serialize(payload));
+        if(!File.Exists(jsonPath)||new FileInfo(jsonPath).Length==0)
+            throw new IOException("Excel backup was not created. Nothing was changed.");
+        return jsonPath;
+    }
+
     public static string ApplyClipboardValues(
         DeskSpaceExcelProposalV16 preview,DeskSpaceExcelTemplateV16 entry,
         bool overwrite)
@@ -234,17 +649,7 @@ Swap-R377 @'
                 throw new InvalidOperationException(
                     "Destination "+change.CellAddress+" changed before paste. Please paste again.");
         }
-        var folder=Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "DeskSpace","ExcelBackups");
-        Directory.CreateDirectory(folder);
-        var ext=Path.GetExtension(Text(app.ActiveWorkbook.Name));
-        if(string.IsNullOrEmpty(ext))ext=".xlsx";
-        var backup=Path.Combine(folder,"Excel_before_clipboard_"+
-            DateTime.Now.ToString("yyyyMMdd_HHmmss_fff")+ext);
-        app.ActiveWorkbook.SaveCopyAs(backup);
-        if(!File.Exists(backup)||new FileInfo(backup).Length==0)
-            throw new IOException("Excel backup was not created. Nothing was changed.");
+        var backup=TrySaveWorkbookBackupV377(app,preview,"Excel_before_clipboard_");
         var rollback=new List<(dynamic Cell,object? Old,bool HadFormula,string Formula)>();
         try
         {
@@ -653,8 +1058,18 @@ Swap-R377 @'
         deckMinimized=false;
         Render();
     }
-    private bool excelExpandedV122=true,excelRefreshingV122;
-'@ 'R377 Deck wake handler and Excel paste expand state'
+    private bool excelExpandedV122=true,excelRefreshingV122,reviewingExcelV122;
+    private void OnBeforeModalDialogV377()
+    {
+        if(disposed)return;
+        if(!host.Dispatcher.CheckAccess())
+        {
+            host.Dispatcher.BeginInvoke(new Action(OnBeforeModalDialogV377));
+            return;
+        }
+        deckPreview?.Close();
+    }
+'@ 'R377 Deck wake handler, BeforeModalDialog preview dismiss, and Excel paste expand state'
 
 Swap-R377 @'
         Views.Add(this);
@@ -663,19 +1078,129 @@ Swap-R377 @'
         Views.Add(this);
         DeskSpaceExcelClipboardV39.ClipsChanged+=OnClipsChangedV376;
         DeskSpaceExcelClipboardV39.ShowDeckRequested+=OnShowDeckRequestedV377;
-'@ 'hook ShowDeckRequested in constructor'
+        DeskSpaceExcelClipboardV39.BeforeModalDialog+=OnBeforeModalDialogV377;
+'@ 'hook ShowDeckRequested and BeforeModalDialog in constructor'
 
 Swap-R377 @'
         Views.Remove(this);
         if(Views.Count==0)DeskSpaceExcelClipboardV39.ClipsChanged-=OnClipsChangedV376;
 '@ @'
         Views.Remove(this);
+        DeskSpaceExcelClipboardV39.BeforeModalDialog-=OnBeforeModalDialogV377;
         if(Views.Count==0)
         {
             DeskSpaceExcelClipboardV39.ClipsChanged-=OnClipsChangedV376;
             DeskSpaceExcelClipboardV39.ShowDeckRequested-=OnShowDeckRequestedV377;
         }
-'@ 'unhook ShowDeckRequested in Dispose'
+'@ 'unhook ShowDeckRequested and BeforeModalDialog in Dispose'
+
+Swap-R377 @'
+    private async void RefreshExcelSuggestionsV122()
+    {
+        if(disposed||excelRefreshingV122)return;
+'@ @'
+    private async void RefreshExcelSuggestionsV122()
+    {
+        if(disposed||excelRefreshingV122||reviewingExcelV122)return;
+'@ 'pause periodic Excel suggestion refresh while modal review is active'
+
+Swap-R377 @'
+    private async void ReviewExcelSuggestionV122(Guid id)
+    {
+        try
+        {
+            var saved=DeskSpaceExcelStoreV16.Load();
+            var item=saved.FirstOrDefault(x=>x.Id==id);
+            if(item==null)throw new InvalidOperationException(
+                "The saved mapping changed. Refresh suggestions.");
+            var proposal=await DeskSpaceExcelWorkerV41.PreviewAsync(
+                item,false,false);
+            if(!proposal.Verified || proposal.Writable<1)
+                throw new InvalidOperationException(
+                    "The Excel headers or destination changed. No values pasted.");
+            if(MessageBox.Show(host,
+                "Match: "+item.Name+"\n"+proposal.Reason+
+                "\n\nPaste "+proposal.Writable+
+                " values into "+proposal.SheetName+"?\n"+
+                "Existing values and formulas stay protected. "+
+                "A workbook backup is made first; Excel is not auto-saved.",
+                "DeskSpace · Review header/value paste",
+                MessageBoxButton.YesNo,MessageBoxImage.Question)!=
+                MessageBoxResult.Yes)return;
+            var backup=await DeskSpaceExcelWorkerV41.ApplyAsync(
+                proposal,item,false);
+            MessageBox.Show(host,
+                "Value mapping applied. Review Excel and save manually.\n"+
+                "Safety backup: "+backup,"DeskSpace Excel",
+                MessageBoxButton.OK,MessageBoxImage.Information);
+            RefreshExcelSuggestionsV122();
+        }
+        catch(Exception ex)
+        {
+            MessageBox.Show(host,
+                "Excel suggestion blocked; nothing was auto-pasted: "+
+                ex.Message,"DeskSpace Excel",
+                MessageBoxButton.OK,MessageBoxImage.Warning);
+        }
+    }
+'@ @'
+    private async void ReviewExcelSuggestionV122(Guid id)
+    {
+        if(reviewingExcelV122)return;
+        reviewingExcelV122=true;
+        try
+        {
+            OnBeforeModalDialogV377();
+            var saved=DeskSpaceExcelStoreV16.Load();
+            var item=saved.FirstOrDefault(x=>x.Id==id);
+            if(item==null)throw new InvalidOperationException(
+                "The saved mapping changed. Refresh suggestions.");
+            bool useOverwrite=false;
+            var proposal=await DeskSpaceExcelWorkerV41.PreviewAsync(
+                item,false,false);
+            if(!proposal.Verified || proposal.Writable<1)
+            {
+                var overwriteProposal=await DeskSpaceExcelWorkerV41.PreviewAsync(
+                    item,false,true);
+                if(overwriteProposal.Verified && overwriteProposal.Writable>0)
+                {
+                    proposal=overwriteProposal;
+                    useOverwrite=true;
+                }
+            }
+            if(!proposal.Verified || proposal.Writable<1)
+                throw new InvalidOperationException(
+                    string.IsNullOrWhiteSpace(proposal.Reason)
+                        ? "The Excel headers or destination changed. No values pasted."
+                        : proposal.Reason);
+            string promptBody=
+                "Match: "+item.Name+"\n"+proposal.Reason+
+                "\n\nPaste "+proposal.Writable+
+                " values into "+proposal.SheetName+"?\n"+
+                (useOverwrite
+                    ? "Matched destination cells already have values and will be replaced (existing formulas stay protected). "
+                    : "Existing values and formulas stay protected. ")+
+                "A workbook backup is made first; Excel is not auto-saved.";
+            if(!DeskSpaceExcelClipboardV39.ConfirmModal(
+                "DeskSpace · Review header/value paste",
+                promptBody,true))return;
+            var backup=await DeskSpaceExcelWorkerV41.ApplyAsync(
+                proposal,item,useOverwrite);
+            DeskSpaceExcelClipboardV39.ConfirmModal(
+                "DeskSpace Excel",
+                "Value mapping applied ("+proposal.Writable+" values pasted).\n"+
+                "Review Excel and save manually.\nSafety backup: "+backup,false);
+            RefreshExcelSuggestionsV122();
+        }
+        catch(Exception ex)
+        {
+            DeskSpaceExcelClipboardV39.ConfirmModal(
+                "DeskSpace Excel",
+                "Excel suggestion could not be pasted:\n"+ex.Message,false);
+        }
+        finally{reviewingExcelV122=false;}
+    }
+'@ 'robust ReviewExcelSuggestionV122 with overwrite fallback and Topmost Fluent confirm modal'
 
 Swap-R377 @'
         bool contents=held.Count+detected.Count+runningApps.Count+

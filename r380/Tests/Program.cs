@@ -3451,6 +3451,189 @@ internal static class Program
         }
     }
 
+    private static IEnumerable<DependencyObject> WalkVisualAndLogical(DependencyObject root)
+    {
+        if (root == null) yield break;
+        yield return root;
+        int vc = VisualTreeHelper.GetChildrenCount(root);
+        if (vc > 0)
+        {
+            for (int i = 0; i < vc; i++)
+            {
+                foreach (var child in WalkVisualAndLogical(VisualTreeHelper.GetChild(root, i)))
+                    yield return child;
+            }
+            yield break;
+        }
+        foreach (object? obj in LogicalTreeHelper.GetChildren(root))
+        {
+            if (obj is DependencyObject child)
+            {
+                foreach (var desc in WalkVisualAndLogical(child))
+                    yield return desc;
+            }
+        }
+    }
+
+    private static void TestWholeAppLayoutAndExcelFixesV380(Assembly asm)
+    {
+        var backdropType = asm.GetType("DeskSpace.DeskSpaceFluentBackdropV380", true)!;
+        var designType = asm.GetType("DeskSpace.DeskSpaceDesignV283", true)!;
+        var appType = asm.GetType("DeskSpace.DeskSpaceAppearanceV148", true)!;
+        var autoType = asm.GetType("DeskSpace.DeskSpaceAutomationProV380", true)!;
+        var cmdType = asm.GetType("DeskSpace.DeskSpaceCommandBarV380", true)!;
+        var clipType = asm.GetType("DeskSpace.DeskSpaceExcelClipboardV39", true)!;
+        var bridgeType = asm.GetType("DeskSpace.DeskSpaceExcelBridgeV16", true)!;
+
+        // 1. Fluent control styles + placeholder + custom button padding template
+        var hostWin = new Window { Width = 520, Height = 380, ShowInTaskbar = false, WindowStartupLocation = WindowStartupLocation.Manual, Left = -32000, Top = -32000 };
+        try
+        {
+            InvokeStatic(backdropType, "ApplyToWindow", hostWin, false);
+            foreach (Type ctrlType in new[]
+            {
+                typeof(System.Windows.Controls.ComboBox),
+                typeof(System.Windows.Controls.TextBox),
+                typeof(PasswordBox),
+                typeof(System.Windows.Controls.CheckBox),
+                typeof(System.Windows.Controls.ListBox),
+                typeof(System.Windows.Controls.TabControl),
+                typeof(System.Windows.Controls.Primitives.ScrollBar)
+            })
+            {
+                Check(hostWin.Resources.Contains(ctrlType),
+                    $"ApplyToWindow must register implicit Fluent style for {ctrlType.Name}.");
+            }
+
+            var tb = new System.Windows.Controls.TextBox();
+            InvokeStatic(backdropType, "AttachPlaceholder", tb, "Enter query...");
+            string gotPh = (string)InvokeStatic(backdropType, "GetPlaceholderText", tb)!;
+            Check(gotPh == "Enter query...", $"GetPlaceholderText must return attached placeholder, got '{gotPh}'.");
+
+            var btn = new Button { Content = "PadTest" };
+            InvokeStatic(designType, "Button", btn, false, null);
+            btn.Padding = new Thickness(22, 12, 22, 12);
+
+            var sp = new StackPanel();
+            sp.Children.Add(tb);
+            sp.Children.Add(btn);
+            hostWin.Content = sp;
+            hostWin.Show();
+            hostWin.UpdateLayout();
+
+            Check(tb.Template?.FindName("Watermark", tb) != null,
+                "Fluent TextBox template must include named Watermark TextBlock.");
+            Check(btn.Template?.FindName("Chrome", btn) is Border chrome && chrome.Padding == new Thickness(22, 12, 22, 12),
+                "DeskSpaceDesignV283.Button Chrome border must bind Padding to custom Button.Padding.");
+        }
+        finally
+        {
+            try { hostWin.Close(); } catch { }
+        }
+
+        // 2. CreateModernWindow clamps oversized dimensions to SystemParameters.WorkArea
+        Window? clamped = null;
+        try
+        {
+            clamped = (Window)InvokeStatic(backdropType, "CreateModernWindow", "ClampTest", 9999.0, 9999.0, null, false)!;
+            var wa = SystemParameters.WorkArea;
+            Check(clamped.Width <= wa.Width + 0.5 && clamped.Height <= wa.Height + 0.5,
+                $"CreateModernWindow must clamp size to WorkArea ({wa.Width}x{wa.Height}), got {clamped.Width}x{clamped.Height}.");
+        }
+        finally
+        {
+            try { clamped?.Close(); } catch { }
+        }
+
+        // 3. Appearance Clone fidelity preserves DonutStyle and OpenTransition
+        object appData = Activator.CreateInstance(appType, true)!;
+        SetProp(appData, "DonutStyle", "AuroraGradient");
+        SetProp(appData, "OpenTransition", "RibbonCascade");
+        object cloned = InvokeStatic(appType, "Clone", appData)!;
+        Check(GetProp<string>(cloned, "DonutStyle") == "AuroraGradient" &&
+              GetProp<string>(cloned, "OpenTransition") == "RibbonCascade",
+            "DeskSpaceAppearanceV148.Clone must preserve DonutStyle and OpenTransition.");
+
+        // 4. Automation Pro bottom action buttons remain docked & unclipped inside content bounds
+        var existingWins = System.Windows.Application.Current.Windows.Cast<Window>().ToHashSet();
+        Window? autoWin = null;
+        try
+        {
+            InvokeStatic(autoType, "Show", new object?[] { null });
+            autoWin = System.Windows.Application.Current.Windows.Cast<Window>()
+                .FirstOrDefault(w => !existingWins.Contains(w) && w.Title.Contains("Automation Pro", StringComparison.Ordinal));
+            Check(autoWin != null, "DeskSpaceAutomationProV380.Show(null) must open Automation Pro window.");
+            autoWin!.UpdateLayout();
+
+            var rootVisual = (Visual)(autoWin.Content as FrameworkElement ?? throw new InvalidOperationException("Automation Pro content missing."));
+            double contentH = ((FrameworkElement)autoWin.Content).ActualHeight;
+            var allButtons = WalkVisualAndLogical(autoWin).OfType<Button>().ToList();
+            foreach (string requiredLabel in new[] { "+ New", "Save Routine", "Preview Dry-Run", "Run Now", "Delete" })
+            {
+                var found = allButtons.FirstOrDefault(b => string.Equals(b.Content?.ToString(), requiredLabel, StringComparison.Ordinal));
+                Check(found != null && found.ActualHeight > 0,
+                    $"Automation Pro must display visible '{requiredLabel}' button without needing to scroll.");
+                var bottomPt = found!.TransformToAncestor(rootVisual).Transform(new System.Windows.Point(0, found.ActualHeight));
+                Check(bottomPt.Y <= contentH + 2.0,
+                    $"Automation Pro '{requiredLabel}' button bottom ({bottomPt.Y:F1}) must fit within docked content height ({contentH:F1}).");
+            }
+        }
+        finally
+        {
+            try { autoWin?.Close(); } catch { }
+        }
+
+        // 5. Command Bar opens transparently with placeholder-equipped search TextBox
+        var activeBarField = cmdType.GetField("_activeBar", AnyStatic)!;
+        try
+        {
+            InvokeStatic(cmdType, "Show", null, null, false, null);
+            var bar = activeBarField.GetValue(null) as Window;
+            Check(bar != null && bar.AllowsTransparency,
+                "Command Bar window must use AllowsTransparency=true (without triggering DWM frame glitches).");
+            bar!.UpdateLayout();
+            bool hasPlaceholderBox = WalkVisualAndLogical(bar).OfType<System.Windows.Controls.TextBox>()
+                .Any(tb => !string.IsNullOrWhiteSpace((string)InvokeStatic(backdropType, "GetPlaceholderText", tb)!));
+            Check(hasPlaceholderBox,
+                "Command Bar search TextBox must attach a non-empty PlaceholderText.");
+        }
+        finally
+        {
+            try
+            {
+                if (activeBarField.GetValue(null) is Window barToClose)
+                    barToClose.Close();
+            }
+            catch { }
+        }
+
+        // 6. Excel Clipboard TSV fallback builds verified 2x2 template and rejects whitespace
+        Check(InvokeStatic(clipType, "BuildClipFromClipboardText", "   \r\n ") == null,
+            "BuildClipFromClipboardText must return null for whitespace input.");
+        object? clip = InvokeStatic(clipType, "BuildClipFromClipboardText", "ColA\tColB\r\n10\t20");
+        Check(clip != null, "BuildClipFromClipboardText must build a template from 2x2 TSV text.");
+        Check(GetProp<bool>(clip!, "CoordinatesVerified"), "TSV clipboard template must mark CoordinatesVerified=true.");
+        Check(GetProp<int>(clip!, "RowCount") == 2 && GetProp<int>(clip!, "ColumnCount") == 2,
+            $"Expected 2x2 TSV clip, got {GetProp<int>(clip!, "RowCount")}x{GetProp<int>(clip!, "ColumnCount")}.");
+        var cells = ((IEnumerable)GetProp<object>(clip!, "Cells")).Cast<object>().ToList();
+        Check(cells.Count == 4, $"Expected 4 cells in 2x2 TSV clip, got {cells.Count}.");
+        object cell11 = cells.First(c => GetProp<int>(c, "RowOffset") == 1 && GetProp<int>(c, "ColumnOffset") == 1);
+        Check(GetProp<string>(cell11, "RawValue") == "20",
+            $"Cell [1,1] RawValue must be '20', got '{GetProp<string>(cell11, "RawValue")}'.");
+
+        // 7. Excel ROT moniker matcher accepts spreadsheets & generic Book/Sheet names, rejects non-Excel docs
+        foreach (string acceptName in new[] { "Book1", "Sheet1", @"C:\work\Report.xlsx", "budget.xlsm", "data.csv", "items.tsv", "calc.ods" })
+        {
+            Check((bool)InvokeStatic(bridgeType, "IsExcelRotMonikerName", acceptName)!,
+                $"IsExcelRotMonikerName must accept '{acceptName}'.");
+        }
+        foreach (string? rejectName in new[] { "notes.docx", "readme.txt", "invoice.pdf", "", null })
+        {
+            Check(!(bool)InvokeStatic(bridgeType, "IsExcelRotMonikerName", rejectName)!,
+                $"IsExcelRotMonikerName must reject '{rejectName ?? "<null>"}'.");
+        }
+    }
+
     [STAThread]
     private static int Main()
     {
@@ -3484,6 +3667,7 @@ internal static class Program
             TestFocusRingAndWindowPowerV380(asm);
             TestClipboardEcosystemAutomationLocalAiHubV380(asm);
             TestAllPanelsPolishAndAutomationTriggersV380(asm);
+            TestWholeAppLayoutAndExcelFixesV380(asm);
             Console.WriteLine("R380 PASS: All 16 ModernV380 modules, Pinned App Compatible Files (Tally/Excel/Recent-first), and hub invariants verified.");
             return 0;
         }

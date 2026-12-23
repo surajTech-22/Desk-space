@@ -1170,6 +1170,7 @@ internal sealed class FloatingPinnedSnipV380 : Window
         var chrome = new Border
         {
             CornerRadius = new CornerRadius(10),
+            Margin = new Thickness(8),
             Background = DeskSpaceDesignV283.Solid(p.Canvas),
             BorderBrush = DeskSpaceDesignV283.Solid(p.Accent),
             BorderThickness = new Thickness(1.5),
@@ -1187,7 +1188,7 @@ internal sealed class FloatingPinnedSnipV380 : Window
 
         var toolbar = new DockPanel
         {
-            LastChildFill = false,
+            LastChildFill = true,
             Margin = new Thickness(4, 2, 4, 4)
         };
 
@@ -1203,7 +1204,7 @@ internal sealed class FloatingPinnedSnipV380 : Window
         DockPanel.SetDock(zoomBadge, Dock.Left);
         toolbar.Children.Add(zoomBadge);
 
-        var actions = new StackPanel { Orientation = Orientation.Horizontal };
+        var actions = new WrapPanel { HorizontalAlignment = HorizontalAlignment.Right };
 
         Button MakeMiniBtn(string text, string tip, Action click)
         {

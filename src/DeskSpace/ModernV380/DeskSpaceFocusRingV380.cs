@@ -584,18 +584,13 @@ internal static class DeskSpaceFocusRingV380
         }
 
         var p = DeskSpaceDesignV283.Current;
-        var win = DeskSpaceFluentBackdropV380.CreateModernWindow("DeskSpace · Focus Studio", 560, 660, owner, transient: false);
-        win.MinWidth = 480;
-        win.MinHeight = 560;
+        var win = DeskSpaceFluentBackdropV380.CreateModernWindow("DeskSpace · Focus Studio", 620, 720, owner, transient: false);
+        win.MinWidth = 500;
+        win.MinHeight = 580;
         _studioWindow = win;
 
-        var scroll = new ScrollViewer
-        {
-            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled
-        };
-        var root = new StackPanel { Margin = new Thickness(20) };
-        scroll.Content = root;
+        var root = new StackPanel { Margin = new Thickness(18, 16, 18, 18) };
+        var scroll = DeskSpaceFluentBackdropV380.CreateCardScrollViewer(root);
 
         root.Children.Add(DeskSpaceFluentBackdropV380.CreateSectionHeader("DESKSPACE  /  FOCUS RING", p));
         root.Children.Add(new TextBlock
@@ -644,12 +639,17 @@ internal static class DeskSpaceFocusRingV380
         statsGrid.Children.Add(c2);
         root.Children.Add(statsGrid);
 
-        // Live Ring Gauge card
-        var gaugeCanvas = new Canvas
+        // Live Ring Gauge card (Grid-centered overlay over arc canvas)
+        var gaugeGrid = new Grid
         {
             Width = 210,
             Height = 210,
             HorizontalAlignment = HorizontalAlignment.Center
+        };
+        var gaugeCanvas = new Canvas
+        {
+            Width = 210,
+            Height = 210
         };
 
         var trackCircle = new WpfEllipse
@@ -673,6 +673,7 @@ internal static class DeskSpaceFocusRingV380
             Fill = Brushes.Transparent
         };
         gaugeCanvas.Children.Add(arcShape);
+        gaugeGrid.Children.Add(gaugeCanvas);
 
         var modeText = new TextBlock
         {
@@ -686,29 +687,30 @@ internal static class DeskSpaceFocusRingV380
             FontSize = 36,
             FontWeight = FontWeights.Bold,
             Foreground = DeskSpaceDesignV283.Solid(p.Text),
-            HorizontalAlignment = HorizontalAlignment.Center
+            HorizontalAlignment = HorizontalAlignment.Center,
+            Margin = new Thickness(0, 2, 0, 2)
         };
         var activeLabelText = new TextBlock
         {
             FontSize = 11.5,
             Foreground = DeskSpaceDesignV283.Solid(p.Muted),
             HorizontalAlignment = HorizontalAlignment.Center,
+            TextAlignment = TextAlignment.Center,
             TextTrimming = TextTrimming.CharacterEllipsis,
-            MaxWidth = 140
+            MaxWidth = 136
         };
 
         var centerStack = new StackPanel
         {
-            Width = 160,
+            Width = 144,
             HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center,
+            IsHitTestVisible = false,
             Children = { modeText, timeText, activeLabelText }
         };
-        Canvas.SetLeft(centerStack, 25);
-        Canvas.SetTop(centerStack, 64);
-        gaugeCanvas.Children.Add(centerStack);
+        gaugeGrid.Children.Add(centerStack);
 
-        var gaugeCard = DeskSpaceFluentBackdropV380.CreateCard(gaugeCanvas, p);
+        var gaugeCard = DeskSpaceFluentBackdropV380.CreateCard(gaugeGrid, p);
         gaugeCard.Margin = new Thickness(0, 0, 0, 14);
         root.Children.Add(gaugeCard);
 
@@ -756,25 +758,14 @@ internal static class DeskSpaceFocusRingV380
         }
         controlsBody.Children.Add(presetWrap);
 
-        var customRow = new WrapPanel { Margin = new Thickness(0, 0, 0, 10), VerticalAlignment = VerticalAlignment.Center };
-        customRow.Children.Add(new TextBlock
-        {
-            Text = "Custom min:",
-            FontSize = 12.5,
-            Foreground = DeskSpaceDesignV283.Solid(p.Muted),
-            VerticalAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(0, 0, 8, 4)
-        });
-
         var customMinutesBox = new TextBox
         {
             Text = "25",
-            Width = 64,
-            Margin = new Thickness(0, 0, 8, 4),
+            Width = 84,
+            HorizontalAlignment = HorizontalAlignment.Left,
             ToolTip = "Focus duration in minutes (1–240)"
         };
         DeskSpaceDesignV283.Input(customMinutesBox, p);
-        customRow.Children.Add(customMinutesBox);
 
         var startFocusBtn = DeskSpaceFluentBackdropV380.CreatePillButton("Start Focus", () =>
         {
@@ -783,26 +774,32 @@ internal static class DeskSpaceFocusRingV380
             customMinutesBox.Text = mins.ToString(CultureInfo.InvariantCulture);
             StartFocus(mins, string.IsNullOrWhiteSpace(labelBox.Text) ? "Focus Session" : labelBox.Text);
         }, primary: true);
-        startFocusBtn.Margin = new Thickness(0, 0, 8, 4);
-        customRow.Children.Add(startFocusBtn);
 
         var startBreakBtn = DeskSpaceFluentBackdropV380.CreatePillButton("Start Break", () =>
         {
             StartBreak(lastBreakMinutes, lastBreakMinutes >= 15 ? "Long Break" : "Short Break");
         });
         startBreakBtn.Margin = new Thickness(0, 0, 8, 4);
-        customRow.Children.Add(startBreakBtn);
 
         Button? pauseBtn = null;
         pauseBtn = DeskSpaceFluentBackdropV380.CreatePillButton("Pause", TogglePauseResume);
         pauseBtn.Margin = new Thickness(0, 0, 8, 4);
-        customRow.Children.Add(pauseBtn);
 
         var resetBtn = DeskSpaceFluentBackdropV380.CreatePillButton("Reset", Reset);
         resetBtn.Margin = new Thickness(0, 0, 0, 4);
-        customRow.Children.Add(resetBtn);
 
-        controlsBody.Children.Add(customRow);
+        var durGrid = DeskSpaceFluentBackdropV380.CreateFormGrid(
+            12,
+            10,
+            ("Custom Duration (Minutes)", customMinutesBox, GridLength.Auto),
+            ("", startFocusBtn, GridLength.Auto));
+        controlsBody.Children.Add(durGrid);
+
+        var transportRow = new WrapPanel { Margin = new Thickness(0, 0, 0, 10) };
+        transportRow.Children.Add(startBreakBtn);
+        transportRow.Children.Add(pauseBtn);
+        transportRow.Children.Add(resetBtn);
+        controlsBody.Children.Add(transportRow);
 
         var statusNote = new TextBlock
         {
@@ -818,14 +815,17 @@ internal static class DeskSpaceFocusRingV380
         root.Children.Add(controlsCard);
 
         // Recent sessions list
-        root.Children.Add(DeskSpaceFluentBackdropV380.CreateSectionHeader("RECENT SESSIONS", p));
-        var recentList = new ListBox
-        {
-            MaxHeight = 140,
-            BorderThickness = new Thickness(1)
-        };
+        var recentList = new ListBox { MinHeight = 120, MaxHeight = 190 };
         DeskSpaceDesignV283.Selection(recentList, p);
-        root.Children.Add(recentList);
+        ScrollViewer.SetHorizontalScrollBarVisibility(recentList, ScrollBarVisibility.Disabled);
+        var recentPanel = DeskSpaceFluentBackdropV380.CreateListPanel(
+            "Recent Sessions",
+            recentList,
+            "No completed sessions recorded yet.",
+            out var recentCountBadge,
+            out var recentEmptyOverlay,
+            p);
+        root.Children.Add(recentPanel);
 
         win.Content = scroll;
         DeskSpaceFluentBackdropV380.ApplyFadeEntrance(root);
@@ -861,17 +861,12 @@ internal static class DeskSpaceFocusRingV380
             lock (StateLock)
                 logs = EnsureStatsLocked().RecentSessions.Take(10).ToList();
 
-            if (logs.Count == 0)
+            foreach (var entry in logs)
             {
-                recentList.Items.Add("No completed sessions recorded yet.");
+                recentList.Items.Add($"{entry.CompletedUtc.ToLocalTime():t} · {entry.Mode} ({entry.Minutes}m) — {entry.Label}");
             }
-            else
-            {
-                foreach (var entry in logs)
-                {
-                    recentList.Items.Add($"{entry.CompletedUtc.ToLocalTime():t} · {entry.Mode} ({entry.Minutes}m) — {entry.Label}");
-                }
-            }
+            recentCountBadge.Text = logs.Count.ToString(CultureInfo.CurrentCulture);
+            recentEmptyOverlay.Visibility = logs.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         }
 
         void OnStateChanged()

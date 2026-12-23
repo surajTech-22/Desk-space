@@ -91,16 +91,9 @@ internal static class DeskSpaceBentoDashboardV380
         {
             try
             {
-                var cur = DeskSpaceAppearanceV148.Current;
-                var updated = new DeskSpaceAppearanceV148
-                {
-                    Style = cur.Style,
-                    Mode = newMode ?? cur.Mode,
-                    Accent = newAccent ?? cur.Accent,
-                    Scale = cur.Scale,
-                    Opacity = cur.Opacity,
-                    Softness = cur.Softness
-                };
+                var updated = DeskSpaceAppearanceV148.Clone(DeskSpaceAppearanceV148.Current);
+                if (newMode != null) updated.Mode = newMode;
+                if (newAccent != null) updated.Accent = newAccent;
                 DeskSpaceAppearanceV148.Save(updated);
                 DeskSpaceFluentBackdropV380.ReapplyLiveTheme();
             }
@@ -180,7 +173,10 @@ internal static class DeskSpaceBentoDashboardV380
             var agendaInner = new StackPanel();
             agendaInner.Children.Add(DeskSpaceFluentBackdropV380.CreateSectionHeader("Today's Agenda & Quick Reminders", palette));
 
-            var quickRemRow = new DockPanel { Margin = new Thickness(0, 0, 0, 8) };
+            var quickRemRow = new Grid { Margin = new Thickness(0, 0, 0, 8) };
+            quickRemRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            quickRemRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(6) });
+            quickRemRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             var quickRemBox = new TextBox
             {
                 Text = savedQuickRem,
@@ -285,10 +281,11 @@ internal static class DeskSpaceBentoDashboardV380
 
             DeskSpaceFluentBackdropV380.AttachPlaceholder(quickRemBox, "Quick reminder due in 1h…");
             var addRemBtn = DeskSpaceFluentBackdropV380.CreatePillButton("+ 1h", AddQuickReminder, primary: true, "Add reminder due in 1 hour");
-            addRemBtn.Margin = new Thickness(6, 0, 0, 0);
-            DockPanel.SetDock(addRemBtn, Dock.Right);
-            quickRemRow.Children.Add(addRemBtn);
+            addRemBtn.MinHeight = 36;
+            Grid.SetColumn(quickRemBox, 0);
+            Grid.SetColumn(addRemBtn, 2);
             quickRemRow.Children.Add(quickRemBox);
+            quickRemRow.Children.Add(addRemBtn);
             quickRemBox.KeyDown += (_, e) =>
             {
                 if (e.Key == Key.Enter)
@@ -332,6 +329,7 @@ internal static class DeskSpaceBentoDashboardV380
                 Foreground = DeskSpaceDesignV283.Solid(palette.Muted),
                 VerticalAlignment = VerticalAlignment.Center,
                 HorizontalAlignment = HorizontalAlignment.Right,
+                Margin = new Thickness(10, 0, 0, 0),
                 TextTrimming = TextTrimming.CharacterEllipsis
             };
             DockPanel.SetDock(focusModeText, Dock.Right);
@@ -656,11 +654,13 @@ internal static class DeskSpaceBentoDashboardV380
             toolsCard.Margin = new Thickness(0, 0, 0, 14);
             bentoRoot.Children.Add(toolsCard);
 
-            // 6. System Glance & Quick Appearance / Backdrop Card
-            var sysInner = new DockPanel { LastChildFill = true };
+            // 6. System Glance & Quick Appearance / Backdrop Card (Responsive 2-Col Grid)
+            var sysInner = new Grid();
+            sysInner.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            sysInner.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(18) });
+            sysInner.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.6, GridUnitType.Star) });
 
-            var appearanceRightStack = new StackPanel { Margin = new Thickness(16, 0, 0, 0) };
-            DockPanel.SetDock(appearanceRightStack, Dock.Right);
+            var appearanceRightStack = new StackPanel();
 
             // 6a. Quick Theme Mode & Accent Switcher
             appearanceRightStack.Children.Add(DeskSpaceFluentBackdropV380.CreateSectionHeader("Theme & Accent", palette));
@@ -707,25 +707,16 @@ internal static class DeskSpaceBentoDashboardV380
                 if (!DeskSpaceAppearanceV148.TryColor(capturedHex, out var swatchColor))
                     continue;
                 bool activeSwatch = string.Equals(capturedHex, currentAccentHex, StringComparison.OrdinalIgnoreCase);
-                var swBtn = new Button
-                {
-                    Content = activeSwatch ? "✓" : string.Empty,
-                    Width = 22,
-                    Height = 22,
-                    MinHeight = 22,
-                    Padding = new Thickness(0),
-                    Margin = new Thickness(0, 0, 5, 4),
-                    FontSize = 11,
-                    FontWeight = FontWeights.Bold,
-                    Background = DeskSpaceDesignV283.Solid(swatchColor),
-                    Foreground = DeskSpaceDesignV283.Solid(DeskSpaceDesignV283.OnAccent(swatchColor, palette.HighContrast)),
-                    BorderBrush = DeskSpaceDesignV283.Solid(activeSwatch ? palette.Text : palette.Border),
-                    BorderThickness = new Thickness(activeSwatch ? 2 : 1),
-                    Cursor = Cursors.Hand,
-                    ToolTip = $"Accent: {swatch.Name} ({capturedHex})"
-                };
+                var swBtn = DeskSpaceFluentBackdropV380.CreateSwatchButton(
+                    swatchColor,
+                    activeSwatch,
+                    () => ApplyQuickAppearance(null, capturedHex),
+                    $"Accent: {swatch.Name} ({capturedHex})");
+                swBtn.Width = 24;
+                swBtn.Height = 24;
+                swBtn.MinHeight = 24;
+                swBtn.Margin = new Thickness(0, 0, 6, 4);
                 AutomationProperties.SetName(swBtn, $"Accent colour {swatch.Name}");
-                swBtn.Click += (_, _) => ApplyQuickAppearance(null, capturedHex);
                 themeAndAccentRow.Children.Add(swBtn);
             }
             appearanceRightStack.Children.Add(themeAndAccentRow);
@@ -750,6 +741,7 @@ internal static class DeskSpaceBentoDashboardV380
                 backdropWrap.Children.Add(btn);
             }
             appearanceRightStack.Children.Add(backdropWrap);
+            Grid.SetColumn(appearanceRightStack, 2);
             sysInner.Children.Add(appearanceRightStack);
 
             var sysLeft = new StackPanel();
@@ -772,6 +764,7 @@ internal static class DeskSpaceBentoDashboardV380
             netSpeedText = localNetText;
             sysLeft.Children.Add(memoryText);
             sysLeft.Children.Add(localNetText);
+            Grid.SetColumn(sysLeft, 0);
             sysInner.Children.Add(sysLeft);
 
             bentoRoot.Children.Add(DeskSpaceFluentBackdropV380.CreateCard(sysInner, palette));

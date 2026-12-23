@@ -577,7 +577,7 @@ internal static class DeskSpaceExcelProV380
         var scroll = new ScrollViewer
         {
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-            HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
             Content = rowsHost
         };
         var tableCard = DeskSpaceFluentBackdropV380.CreateCard(scroll, p);
@@ -596,12 +596,12 @@ internal static class DeskSpaceExcelProV380
         var p = DeskSpaceDesignV283.Current;
         var win = DeskSpaceFluentBackdropV380.CreateModernWindow(
             "DeskSpace · Excel Pro & Accounting Studio",
-            960,
-            660,
+            1020,
+            720,
             owner,
             transient: false);
-        win.MinWidth = 760;
-        win.MinHeight = 520;
+        win.MinWidth = 800;
+        win.MinHeight = 580;
 
         var tabs = new TabControl
         {
@@ -648,23 +648,19 @@ internal static class DeskSpaceExcelProV380
         Action? onRollbackRecorded)
     {
         var tab = new TabItem { Header = "Accounting & GSTIN Prep" };
-        var root = new DockPanel { Margin = new Thickness(10) };
+        var root = new DockPanel { Margin = new Thickness(14) };
 
         var status = new TextBlock
         {
-            Text = "Paste TSV/CSV or load a saved DataTab, then normalize Indian numbers (all columns), dates, GSTINs/PANs, or duplicates (Target col).",
+            Text = "Paste TSV/CSV or load a saved DataTab, normalize Indian numbers/dates, inspect GSTIN/PAN/duplicates, then preview & paste directly to active Excel.",
             FontSize = 12,
             Foreground = DeskSpaceDesignV283.Solid(p.Muted),
-            TextWrapping = TextWrapping.Wrap,
-            Margin = new Thickness(0, 8, 0, 0)
+            TextWrapping = TextWrapping.Wrap
         };
-        DockPanel.SetDock(status, Dock.Bottom);
-        root.Children.Add(status);
 
-        // Top controls
-        var topPanel = new StackPanel();
-        var dataTabCombo = new WpfComboBox { MinWidth = 220, Margin = new Thickness(0, 0, 8, 0) };
-        var colBox = new WpfTextBox { Width = 60, Text = "1", VerticalContentAlignment = VerticalAlignment.Center, ToolTip = "1-based column number for Date, GSTIN/PAN, and Duplicate checks" };
+        // Top controls & persistent bottom action bar
+        var dataTabCombo = new WpfComboBox { HorizontalAlignment = WpfHorizontalAlignment.Stretch };
+        var colBox = new WpfTextBox { Text = "1", VerticalContentAlignment = VerticalAlignment.Center, ToolTip = "1-based column number for Date, GSTIN/PAN, and Duplicate checks" };
         DeskSpaceDesignV283.Input(colBox, p);
         var hasHeaderCheck = new WpfCheckBox
         {
@@ -672,7 +668,7 @@ internal static class DeskSpaceExcelProV380
             IsChecked = true,
             Foreground = DeskSpaceDesignV283.Solid(p.Text),
             VerticalAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(10, 0, 0, 0)
+            Margin = new Thickness(0, 6, 0, 0)
         };
 
         var inputBox = new WpfTextBox
@@ -682,7 +678,6 @@ internal static class DeskSpaceExcelProV380
             TextWrapping = TextWrapping.NoWrap,
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
             HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
-            Height = 200,
             FontFamily = new System.Windows.Media.FontFamily("Consolas, Cascadia Mono, Segoe UI"),
             FontSize = 12
         };
@@ -695,11 +690,11 @@ internal static class DeskSpaceExcelProV380
             AcceptsReturn = true,
             TextWrapping = TextWrapping.Wrap,
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-            Height = 140,
             FontFamily = new System.Windows.Media.FontFamily("Consolas, Cascadia Mono, Segoe UI"),
             FontSize = 12
         };
         DeskSpaceDesignV283.Input(reportBox, p);
+        DeskSpaceFluentBackdropV380.AttachPlaceholder(reportBox, "GSTIN/PAN validation errors and duplicate invoice rows appear here.");
 
         Workspace ResolveWorkspace()
         {
@@ -744,15 +739,6 @@ internal static class DeskSpaceExcelProV380
 
         void WriteGrid(List<List<string>> grid) => inputBox.Text = MatrixCodec.Serialize(grid);
 
-        var row1 = new WrapPanel { Orientation = WpfOrientation.Horizontal, Margin = new Thickness(0, 0, 0, 8) };
-        row1.Children.Add(new TextBlock
-        {
-            Text = "DataTab:",
-            Foreground = DeskSpaceDesignV283.Solid(p.Text),
-            VerticalAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(0, 0, 6, 0)
-        });
-        row1.Children.Add(dataTabCombo);
         var loadTabBtn = DeskSpaceFluentBackdropV380.CreatePillButton("Load DataTab", () =>
         {
             if (dataTabCombo.SelectedItem is DataTab dt)
@@ -765,29 +751,22 @@ internal static class DeskSpaceExcelProV380
                 status.Text = "Select a saved DataTab first (or paste TSV/CSV directly below).";
             }
         }, false, "Load selected DataTab into the grid");
-        loadTabBtn.Margin = new Thickness(0, 0, 8, 0);
-        row1.Children.Add(loadTabBtn);
 
-        row1.Children.Add(new TextBlock
-        {
-            Text = "Target col (1-based):",
-            Foreground = DeskSpaceDesignV283.Solid(p.Text),
-            VerticalAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(4, 0, 6, 0)
-        });
-        row1.Children.Add(colBox);
-        row1.Children.Add(hasHeaderCheck);
-        topPanel.Children.Add(row1);
+        var configGrid = DeskSpaceFluentBackdropV380.CreateFormGrid(
+            ("Saved DataTab", dataTabCombo, new GridLength(2.2, GridUnitType.Star)),
+            ("", loadTabBtn, GridLength.Auto),
+            ("Target Col (1-based)", colBox, new GridLength(120)),
+            ("Options", hasHeaderCheck, GridLength.Auto));
 
-        var row2 = new WrapPanel { Orientation = WpfOrientation.Horizontal, Margin = new Thickness(0, 0, 0, 8) };
-        void AddActionBtn(string label, Action action, bool primary = false, string tip = "")
+        var transformRow = new WrapPanel { Orientation = WpfOrientation.Horizontal, Margin = new Thickness(0, 6, 0, 0) };
+        void AddTransformBtn(string label, Action action, bool primary = false, string tip = "")
         {
             var b = DeskSpaceFluentBackdropV380.CreatePillButton(label, action, primary, tip);
-            b.Margin = new Thickness(0, 0, 6, 6);
-            row2.Children.Add(b);
+            b.Margin = new Thickness(0, 0, 8, 6);
+            transformRow.Children.Add(b);
         }
 
-        AddActionBtn("Normalize Indian Numbers (All Cols)", () =>
+        AddTransformBtn("Normalize Indian Numbers (All Cols)", () =>
         {
             var grid = ParseGrid();
             int start = hasHeaderCheck.IsChecked == true ? 1 : 0;
@@ -808,7 +787,7 @@ internal static class DeskSpaceExcelProV380
             status.Text = $"Normalized {changed} currency/numeric cell(s) across all columns.";
         }, true, "Convert ₹/Rs./(parentheses)/Dr/Cr across ALL columns into plain signed numbers");
 
-        AddActionBtn("Normalize Dates (dd/MM/yyyy)", () =>
+        AddTransformBtn("Normalize Dates (dd/MM/yyyy)", () =>
         {
             if (!TryGetSelectedColZeroBased(out int col)) return;
             var grid = ParseGrid();
@@ -830,7 +809,7 @@ internal static class DeskSpaceExcelProV380
             status.Text = $"Normalized {changed} date cell(s) in column {col + 1} to dd/MM/yyyy.";
         }, false, "Normalize dates in Target col only to dd/MM/yyyy");
 
-        AddActionBtn("Validate GSTIN / PAN Column", () =>
+        AddTransformBtn("Validate GSTIN / PAN Column", () =>
         {
             if (!TryGetSelectedColZeroBased(out int col)) return;
             var grid = ParseGrid();
@@ -875,7 +854,7 @@ internal static class DeskSpaceExcelProV380
             status.Text = $"Column {col + 1}: {valid} valid, {invalid} invalid.";
         }, false, "Validate GSTINs and PANs in Target col");
 
-        AddActionBtn("Find Duplicate Invoices", () =>
+        AddTransformBtn("Find Duplicate Invoices", () =>
         {
             if (!TryGetSelectedColZeroBased(out int col)) return;
             var grid = ParseGrid();
@@ -896,7 +875,44 @@ internal static class DeskSpaceExcelProV380
             status.Text = $"Found {dupes.Count} duplicate invoice number(s) in column {col + 1}.";
         }, false, "Find repeated invoice numbers in Target col");
 
-        AddActionBtn("Preview Diff & Record", () =>
+        var topStack = new StackPanel();
+        topStack.Children.Add(configGrid);
+        topStack.Children.Add(transformRow);
+        var topCard = DeskSpaceFluentBackdropV380.CreateCard(topStack, p);
+        topCard.Margin = new Thickness(0, 0, 0, 12);
+        DockPanel.SetDock(topCard, Dock.Top);
+        root.Children.Add(topCard);
+
+        var copyTsvBtn = DeskSpaceFluentBackdropV380.CreatePillButton("Copy Clean TSV", () =>
+        {
+            var grid = ParseGrid();
+            string tsv = MatrixCodec.Serialize(grid);
+            System.Windows.Clipboard.SetText(tsv);
+            status.Text = "Copied clean TSV to clipboard (ready to paste into Excel).";
+        });
+
+        var saveTabBtn = DeskSpaceFluentBackdropV380.CreatePillButton("Save to DataTab", () =>
+        {
+            var grid = ParseGrid();
+            if (grid.Count == 0)
+            {
+                status.Text = "Nothing to save.";
+                return;
+            }
+            var ws = ResolveWorkspace();
+            string tabName = dataTabCombo.SelectedItem is DataTab existing
+                ? existing.Name + " (Clean)"
+                : "Accounting Prep " + DateTime.Now.ToString("HH:mm");
+            ws.DataTabs.Add(new DataTab { Name = tabName, Cells = grid });
+            if (saveWorkspace != null)
+                saveWorkspace();
+            else
+                DeskSpaceModernHubV380.PersistWorkspaceAndRefresh(ws);
+            RefreshTabsCombo();
+            status.Text = $"Saved '{tabName}' to Workspace DataTabs.";
+        });
+
+        var previewRecordBtn = DeskSpaceFluentBackdropV380.CreatePillButton("Preview Diff & Record", () =>
         {
             var newGrid = ParseGrid();
             if (newGrid.Count == 0)
@@ -961,50 +977,81 @@ internal static class DeskSpaceExcelProV380
             });
         }, false, "Compare current grid with selected DataTab, apply, and record in Rollback History");
 
-        AddActionBtn("Copy Clean TSV", () =>
-        {
-            var grid = ParseGrid();
-            string tsv = MatrixCodec.Serialize(grid);
-            System.Windows.Clipboard.SetText(tsv);
-            status.Text = "Copied clean TSV to clipboard (ready to paste into Excel).";
-        });
-
-        AddActionBtn("Save to DataTab", () =>
+        WpfButton? pasteExcelBtn = null;
+        pasteExcelBtn = DeskSpaceFluentBackdropV380.CreatePillButton("Preview & Paste to Active Excel", async () =>
         {
             var grid = ParseGrid();
             if (grid.Count == 0)
             {
-                status.Text = "Nothing to save.";
+                status.Text = "Enter or load grid data first before pasting to Excel.";
                 return;
             }
-            var ws = ResolveWorkspace();
-            string tabName = dataTabCombo.SelectedItem is DataTab existing
-                ? existing.Name + " (Clean)"
-                : "Accounting Prep " + DateTime.Now.ToString("HH:mm");
-            ws.DataTabs.Add(new DataTab { Name = tabName, Cells = grid });
-            if (saveWorkspace != null)
-                saveWorkspace();
-            else
-                DeskSpaceModernHubV380.PersistWorkspaceAndRefresh(ws);
-            RefreshTabsCombo();
-            status.Text = $"Saved '{tabName}' to Workspace DataTabs.";
-        });
+            var tmpl = DeskSpaceExcelClipboardV39.BuildClipFromClipboardText(MatrixCodec.Serialize(grid));
+            if (tmpl == null || tmpl.Cells.Count == 0)
+            {
+                status.Text = "Grid has no pasteable cells.";
+                return;
+            }
+            if (pasteExcelBtn != null) pasteExcelBtn.IsEnabled = false;
+            try
+            {
+                var proposal = await DeskSpaceExcelWorkerV41.PreviewClipboardAsync(tmpl, true);
+                if (!proposal.Verified || proposal.Writable == 0)
+                {
+                    status.Text = string.IsNullOrWhiteSpace(proposal.Reason)
+                        ? "No writable target cells at the active Excel selection."
+                        : proposal.Reason;
+                    return;
+                }
+                ShowPrePasteDiff(Window.GetWindow(tab), proposal, async () =>
+                {
+                    string backup = await DeskSpaceExcelWorkerV41.ApplyClipboardAsync(proposal, tmpl, true);
+                    onRollbackRecorded?.Invoke();
+                    status.Text = $"Pasted {proposal.Writable} cell(s) to {proposal.SheetName}. Backup: {System.IO.Path.GetFileName(backup)}";
+                });
+            }
+            catch (Exception ex)
+            {
+                status.Text = "Excel paste unavailable: " + ex.Message;
+            }
+            finally
+            {
+                if (pasteExcelBtn != null) pasteExcelBtn.IsEnabled = true;
+            }
+        }, true, "Connect to active Microsoft Excel, preview cell diff, and paste starting at the active cell");
 
-        topPanel.Children.Add(row2);
-        DockPanel.SetDock(topPanel, Dock.Top);
-        root.Children.Add(topPanel);
+        var bottomBar = DeskSpaceFluentBackdropV380.CreateDockedActionBar(
+            status,
+            new UIElement[] { copyTsvBtn, saveTabBtn, previewRecordBtn, pasteExcelBtn },
+            p);
+        bottomBar.Margin = new Thickness(0, 12, 0, 0);
+        DockPanel.SetDock(bottomBar, Dock.Bottom);
+        root.Children.Add(bottomBar);
 
-        var bodyStack = new StackPanel();
-        bodyStack.Children.Add(DeskSpaceFluentBackdropV380.CreateSectionHeader("Grid Data (TSV / CSV)", p));
-        bodyStack.Children.Add(inputBox);
-        bodyStack.Children.Add(DeskSpaceFluentBackdropV380.CreateSectionHeader("Diagnostics & Duplicates", p));
-        bodyStack.Children.Add(reportBox);
+        var split = new Grid();
+        split.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.35, GridUnitType.Star) });
+        split.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(12) });
+        split.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
-        root.Children.Add(new ScrollViewer
-        {
-            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-            Content = DeskSpaceFluentBackdropV380.CreateCard(bodyStack, p)
-        });
+        var leftDock = new DockPanel();
+        var leftHeader = DeskSpaceFluentBackdropV380.CreateSectionHeader("Grid Data (TSV / CSV)", p);
+        DockPanel.SetDock(leftHeader, Dock.Top);
+        leftDock.Children.Add(leftHeader);
+        leftDock.Children.Add(inputBox);
+        var leftCard = DeskSpaceFluentBackdropV380.CreateCard(leftDock, p);
+        Grid.SetColumn(leftCard, 0);
+        split.Children.Add(leftCard);
+
+        var rightDock = new DockPanel();
+        var rightHeader = DeskSpaceFluentBackdropV380.CreateSectionHeader("Diagnostics & Duplicates", p);
+        DockPanel.SetDock(rightHeader, Dock.Top);
+        rightDock.Children.Add(rightHeader);
+        rightDock.Children.Add(reportBox);
+        var rightCard = DeskSpaceFluentBackdropV380.CreateCard(rightDock, p);
+        Grid.SetColumn(rightCard, 2);
+        split.Children.Add(rightCard);
+
+        root.Children.Add(split);
 
         tab.Content = root;
         return tab;
@@ -1017,7 +1064,7 @@ internal static class DeskSpaceExcelProV380
 
         stack.Children.Add(DeskSpaceFluentBackdropV380.CreateSectionHeader("Instant GSTIN Checksum (Mod-36) & PAN Verifier", p));
 
-        var gstinBox = new WpfTextBox { FontSize = 15, Margin = new Thickness(0, 4, 0, 8) };
+        var gstinBox = new WpfTextBox { FontSize = 15, Margin = new Thickness(0, 6, 0, 8) };
         DeskSpaceDesignV283.Input(gstinBox, p);
         DeskSpaceFluentBackdropV380.AttachPlaceholder(gstinBox, "e.g. 27AAPFU0939F1ZV");
         var gstinResult = new TextBlock
@@ -1026,7 +1073,7 @@ internal static class DeskSpaceExcelProV380
             Foreground = DeskSpaceDesignV283.Solid(p.Muted),
             TextWrapping = TextWrapping.Wrap,
             FontSize = 13,
-            Margin = new Thickness(0, 0, 0, 14)
+            Margin = new Thickness(0, 2, 0, 4)
         };
 
         void EvaluateGstin()
@@ -1055,7 +1102,7 @@ internal static class DeskSpaceExcelProV380
 
         gstinBox.TextChanged += (_, _) => EvaluateGstin();
 
-        var panBox = new WpfTextBox { FontSize = 15, Margin = new Thickness(0, 4, 0, 8) };
+        var panBox = new WpfTextBox { FontSize = 15, Margin = new Thickness(0, 6, 0, 8) };
         DeskSpaceDesignV283.Input(panBox, p);
         DeskSpaceFluentBackdropV380.AttachPlaceholder(panBox, "e.g. ABCDE1234F");
         var panResult = new TextBlock
@@ -1063,7 +1110,8 @@ internal static class DeskSpaceExcelProV380
             Text = "Enter a 10-character PAN (e.g. ABCDE1234F).",
             Foreground = DeskSpaceDesignV283.Solid(p.Muted),
             TextWrapping = TextWrapping.Wrap,
-            FontSize = 13
+            FontSize = 13,
+            Margin = new Thickness(0, 2, 0, 4)
         };
         panBox.TextChanged += (_, _) =>
         {
@@ -1085,27 +1133,40 @@ internal static class DeskSpaceExcelProV380
             }
         };
 
-        var cardInner = new StackPanel();
-        cardInner.Children.Add(new TextBlock { Text = "GSTIN (15 chars)", Foreground = DeskSpaceDesignV283.Solid(p.Text), FontWeight = FontWeights.SemiBold });
-        cardInner.Children.Add(gstinBox);
-        cardInner.Children.Add(gstinResult);
-        cardInner.Children.Add(new TextBlock { Text = "PAN (10 chars)", Foreground = DeskSpaceDesignV283.Solid(p.Text), FontWeight = FontWeights.SemiBold });
-        cardInner.Children.Add(panBox);
-        cardInner.Children.Add(panResult);
+        var columns = new Grid { Margin = new Thickness(0, 6, 0, 0) };
+        columns.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        columns.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(14) });
+        columns.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
-        stack.Children.Add(DeskSpaceFluentBackdropV380.CreateCard(cardInner, p));
-        tab.Content = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Content = stack };
+        var gstinInner = new StackPanel();
+        gstinInner.Children.Add(new TextBlock { Text = "GSTIN (15 chars)", Foreground = DeskSpaceDesignV283.Solid(p.Text), FontWeight = FontWeights.SemiBold, FontSize = 13.5 });
+        gstinInner.Children.Add(gstinBox);
+        gstinInner.Children.Add(gstinResult);
+        var gstinCard = DeskSpaceFluentBackdropV380.CreateCard(gstinInner, p);
+        Grid.SetColumn(gstinCard, 0);
+        columns.Children.Add(gstinCard);
+
+        var panInner = new StackPanel();
+        panInner.Children.Add(new TextBlock { Text = "PAN (10 chars)", Foreground = DeskSpaceDesignV283.Solid(p.Text), FontWeight = FontWeights.SemiBold, FontSize = 13.5 });
+        panInner.Children.Add(panBox);
+        panInner.Children.Add(panResult);
+        var panCard = DeskSpaceFluentBackdropV380.CreateCard(panInner, p);
+        Grid.SetColumn(panCard, 2);
+        columns.Children.Add(panCard);
+
+        stack.Children.Add(columns);
+        tab.Content = DeskSpaceFluentBackdropV380.CreateCardScrollViewer(stack);
         return tab;
     }
 
     private static TabItem BuildRollbackHistoryTab(DeskSpaceDesignV283.Palette p, out Action reloadAction)
     {
         var tab = new TabItem { Header = "Paste Rollback History" };
-        var root = new DockPanel { Margin = new Thickness(12) };
+        var root = new DockPanel { Margin = new Thickness(14) };
 
-        var list = new ListBox { Width = 280, Margin = new Thickness(0, 0, 12, 0) };
+        var list = new ListBox();
         DeskSpaceDesignV283.Selection(list, p);
-        ScrollViewer.SetHorizontalScrollBarVisibility(list, ScrollBarVisibility.Auto);
+        ScrollViewer.SetHorizontalScrollBarVisibility(list, ScrollBarVisibility.Disabled);
 
         var diffView = new WpfTextBox
         {
@@ -1124,12 +1185,19 @@ internal static class DeskSpaceExcelProV380
             Text = "Up to 10 recent Excel paste snapshots are stored locally.",
             Foreground = DeskSpaceDesignV283.Solid(p.Muted),
             FontSize = 12,
-            Margin = new Thickness(0, 8, 0, 0)
+            TextWrapping = TextWrapping.Wrap
         };
-        DockPanel.SetDock(status, Dock.Bottom);
-        root.Children.Add(status);
 
         IReadOnlyList<ExcelRollbackEntryV380> history = Array.Empty<ExcelRollbackEntryV380>();
+        var listCard = DeskSpaceFluentBackdropV380.CreateListPanel(
+            "Snapshots",
+            list,
+            "No rollback snapshots recorded yet.",
+            out var countBadge,
+            out var emptyOverlay,
+            p);
+        listCard.Width = 310;
+        listCard.Margin = new Thickness(0, 0, 12, 0);
 
         void Reload()
         {
@@ -1137,6 +1205,8 @@ internal static class DeskSpaceExcelProV380
             list.Items.Clear();
             foreach (var h in history)
                 list.Items.Add($"{h.TimestampUtc.ToLocalTime():g}  ·  {h.WorkbookName} [{h.SheetName}] ({h.Cells.Count})");
+            countBadge.Text = history.Count.ToString(CultureInfo.InvariantCulture);
+            emptyOverlay.Visibility = history.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
             if (list.Items.Count > 0)
                 list.SelectedIndex = 0;
             else
@@ -1158,7 +1228,7 @@ internal static class DeskSpaceExcelProV380
             diffView.Text = sb.ToString();
         };
 
-        var actions = new StackPanel { Orientation = WpfOrientation.Horizontal, Margin = new Thickness(0, 0, 0, 8) };
+        var refreshBtn = DeskSpaceFluentBackdropV380.CreatePillButton("Refresh", Reload, false, "Reload rollback snapshots");
         var copyRestoreBtn = DeskSpaceFluentBackdropV380.CreatePillButton("Copy Restore TSV", () =>
         {
             int idx = list.SelectedIndex;
@@ -1167,18 +1237,64 @@ internal static class DeskSpaceExcelProV380
             string tsv = ExcelRollbackStoreV380.BuildRestoreTsv(history[idx]);
             System.Windows.Clipboard.SetText(tsv);
             status.Text = "Copied previous-value restore TSV to clipboard.";
-        }, true, "Copy aligned previous values as TSV to paste back into Excel");
-        copyRestoreBtn.Margin = new Thickness(0, 0, 8, 0);
+        }, false, "Copy aligned previous values as TSV to paste back into Excel");
 
-        var refreshBtn = DeskSpaceFluentBackdropV380.CreatePillButton("Refresh", Reload, false, "Reload rollback snapshots");
-        actions.Children.Add(copyRestoreBtn);
-        actions.Children.Add(refreshBtn);
-        DockPanel.SetDock(actions, Dock.Top);
-        root.Children.Add(actions);
+        WpfButton? restoreExcelBtn = null;
+        restoreExcelBtn = DeskSpaceFluentBackdropV380.CreatePillButton("Restore to Active Excel", async () =>
+        {
+            int idx = list.SelectedIndex;
+            if (idx < 0 || idx >= history.Count)
+            {
+                status.Text = "Select a rollback snapshot first.";
+                return;
+            }
+            string tsv = ExcelRollbackStoreV380.BuildRestoreTsv(history[idx]);
+            var tmpl = DeskSpaceExcelClipboardV39.BuildClipFromClipboardText(tsv);
+            if (tmpl == null || tmpl.Cells.Count == 0)
+            {
+                status.Text = "Selected snapshot has no restoreable cells.";
+                return;
+            }
+            if (restoreExcelBtn != null) restoreExcelBtn.IsEnabled = false;
+            try
+            {
+                var proposal = await DeskSpaceExcelWorkerV41.PreviewClipboardAsync(tmpl, true);
+                if (!proposal.Verified || proposal.Writable == 0)
+                {
+                    status.Text = string.IsNullOrWhiteSpace(proposal.Reason)
+                        ? "No writable cells at the active Excel selection."
+                        : proposal.Reason;
+                    return;
+                }
+                ShowPrePasteDiff(Window.GetWindow(tab), proposal, async () =>
+                {
+                    string backup = await DeskSpaceExcelWorkerV41.ApplyClipboardAsync(proposal, tmpl, true);
+                    Reload();
+                    status.Text = $"Restored {proposal.Writable} cell(s) to {proposal.SheetName}. Backup: {System.IO.Path.GetFileName(backup)}";
+                });
+            }
+            catch (Exception ex)
+            {
+                status.Text = "Excel restore unavailable: " + ex.Message;
+            }
+            finally
+            {
+                if (restoreExcelBtn != null) restoreExcelBtn.IsEnabled = true;
+            }
+        }, true, "Preview & restore previous cell values starting at the active Excel selection");
 
-        DockPanel.SetDock(list, Dock.Left);
-        root.Children.Add(list);
-        root.Children.Add(DeskSpaceFluentBackdropV380.CreateCard(diffView, p));
+        var bottomBar = DeskSpaceFluentBackdropV380.CreateDockedActionBar(
+            status,
+            new UIElement[] { refreshBtn, copyRestoreBtn, restoreExcelBtn },
+            p);
+        bottomBar.Margin = new Thickness(0, 12, 0, 0);
+        DockPanel.SetDock(bottomBar, Dock.Bottom);
+        root.Children.Add(bottomBar);
+
+        DockPanel.SetDock(listCard, Dock.Left);
+        root.Children.Add(listCard);
+        var diffCard = DeskSpaceFluentBackdropV380.CreateCard(diffView, p);
+        root.Children.Add(diffCard);
 
         Reload();
         reloadAction = Reload;

@@ -253,8 +253,8 @@ internal static class DeskSpaceDeskTouchEcosystemV380
         headerInfo.Children.Add(bridgeStatusText);
         header.Children.Add(headerInfo);
 
-        var mainScroll = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
-        var bodyStack = new StackPanel { Margin = new Thickness(0, 0, 6, 8) };
+        var mainScroll = DeskSpaceFluentBackdropV380.CreateCardScrollViewer(null!);
+        var bodyStack = new StackPanel { Margin = new Thickness(0, 0, 2, 8) };
         mainScroll.Content = bodyStack;
         root.Children.Add(mainScroll);
 
@@ -327,9 +327,9 @@ internal static class DeskSpaceDeskTouchEcosystemV380
         var extractedOtpText = new TextBlock
         {
             Text = "No OTP detected yet",
-            FontFamily = new FontFamily("Consolas, Cascadia Mono, Segoe UI"),
-            FontSize = 20,
-            FontWeight = FontWeights.Bold,
+            FontFamily = new FontFamily("Segoe UI Variable Text, Segoe UI"),
+            FontSize = 13,
+            FontWeight = FontWeights.Medium,
             Foreground = DeskSpaceDesignV283.Solid(palette.Muted),
             VerticalAlignment = VerticalAlignment.Center,
             TextWrapping = TextWrapping.Wrap,
@@ -351,6 +351,7 @@ internal static class DeskSpaceDeskTouchEcosystemV380
             }
         }, primary: true, "Copy extracted OTP digits to clipboard");
         copyOtpBtn.IsEnabled = false;
+        copyOtpBtn.Margin = new Thickness(10, 0, 0, 0);
         DockPanel.SetDock(copyOtpBtn, Dock.Right);
         otpResultRow.Children.Add(copyOtpBtn);
         otpResultRow.Children.Add(extractedOtpText);
@@ -358,11 +359,15 @@ internal static class DeskSpaceDeskTouchEcosystemV380
 
         void RunOtpScan()
         {
+            var curP = DeskSpaceDesignV283.Current;
             detectedOtp = ExtractOtpCode(smsInputBox.Text);
             if (!string.IsNullOrEmpty(detectedOtp))
             {
                 extractedOtpText.Text = detectedOtp;
-                extractedOtpText.Foreground = DeskSpaceDesignV283.Solid(palette.Accent);
+                extractedOtpText.FontFamily = new FontFamily("Consolas, Cascadia Mono, Segoe UI");
+                extractedOtpText.FontSize = 20;
+                extractedOtpText.FontWeight = FontWeights.Bold;
+                extractedOtpText.Foreground = DeskSpaceDesignV283.Solid(curP.Accent);
                 copyOtpBtn.IsEnabled = true;
             }
             else
@@ -370,7 +375,10 @@ internal static class DeskSpaceDeskTouchEcosystemV380
                 extractedOtpText.Text = string.IsNullOrWhiteSpace(smsInputBox.Text)
                     ? "No OTP detected yet"
                     : "No valid 4–8 digit OTP found";
-                extractedOtpText.Foreground = DeskSpaceDesignV283.Solid(palette.Muted);
+                extractedOtpText.FontFamily = new FontFamily("Segoe UI Variable Text, Segoe UI");
+                extractedOtpText.FontSize = 13;
+                extractedOtpText.FontWeight = FontWeights.Medium;
+                extractedOtpText.Foreground = DeskSpaceDesignV283.Solid(curP.Muted);
                 copyOtpBtn.IsEnabled = false;
             }
         }
@@ -720,7 +728,7 @@ internal static class DeskSpaceDeskTouchEcosystemV380
             },
             primary: false,
             "Toggle shared clipboard sync across linked devices");
-        clipToggleBtn.Margin = new Thickness(8, 0, 8, 6);
+        clipToggleBtn.Margin = new Thickness(0, 0, 8, 6);
         controlsWrap.Children.Add(clipToggleBtn);
 
         var mediaBtn = DeskSpaceFluentBackdropV380.CreatePillButton("⏯ Media Play/Pause", () =>
@@ -911,10 +919,13 @@ internal static class DeskSpaceDeskTouchEcosystemV380
                 win.Dispatcher.BeginInvoke(new Action(() =>
                 {
                     var curP = DeskSpaceDesignV283.Current;
+                    DeskSpaceFluentBackdropV380.ApplyToWindow(win);
                     DeskSpaceFluentBackdropV380.ApplyControlResourceStyles(win, curP);
                     DeskSpaceDesignV283.Input(smsInputBox, curP);
                     DeskSpaceDesignV283.Input(handoffBox, curP);
                     DeskSpaceDesignV283.Input(ocrPreviewBox, curP);
+                    bridgeStatusText.Foreground = DeskSpaceDesignV283.Solid(curP.Muted);
+                    RunOtpScan();
                     RefreshFromBridge();
                 }));
             }

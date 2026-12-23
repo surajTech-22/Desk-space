@@ -530,6 +530,9 @@ internal static class DeskSpaceSnapZonesV380
             FontSize = 14,
             FontWeight = FontWeights.SemiBold,
             VerticalAlignment = VerticalAlignment.Center,
+            MaxWidth = 460,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            ToolTip = targetTitle,
             Margin = new Thickness(0, 0, 16, 0)
         };
         topBar.Children.Add(titleText);
@@ -569,6 +572,31 @@ internal static class DeskSpaceSnapZonesV380
                 double relW = (double)z.Width / workArea.Width;
                 double relH = (double)z.Height / workArea.Height;
 
+                var zoneChrome = new FrameworkElementFactory(typeof(Border)) { Name = "ZoneChrome" };
+                zoneChrome.SetValue(Border.CornerRadiusProperty, new CornerRadius(14));
+                zoneChrome.SetValue(Border.MarginProperty, new Thickness(6));
+                zoneChrome.SetBinding(Border.BackgroundProperty, new System.Windows.Data.Binding(nameof(System.Windows.Controls.Control.Background))
+                {
+                    RelativeSource = new System.Windows.Data.RelativeSource(System.Windows.Data.RelativeSourceMode.TemplatedParent)
+                });
+                zoneChrome.SetBinding(Border.BorderBrushProperty, new System.Windows.Data.Binding(nameof(System.Windows.Controls.Control.BorderBrush))
+                {
+                    RelativeSource = new System.Windows.Data.RelativeSource(System.Windows.Data.RelativeSourceMode.TemplatedParent)
+                });
+                zoneChrome.SetBinding(Border.BorderThicknessProperty, new System.Windows.Data.Binding(nameof(System.Windows.Controls.Control.BorderThickness))
+                {
+                    RelativeSource = new System.Windows.Data.RelativeSource(System.Windows.Data.RelativeSourceMode.TemplatedParent)
+                });
+                var zonePresenter = new FrameworkElementFactory(typeof(ContentPresenter));
+                zonePresenter.SetValue(FrameworkElement.HorizontalAlignmentProperty, WpfHorizontalAlignment.Center);
+                zonePresenter.SetValue(FrameworkElement.VerticalAlignmentProperty, VerticalAlignment.Center);
+                zoneChrome.AppendChild(zonePresenter);
+                var zoneTemplate = new ControlTemplate(typeof(System.Windows.Controls.Button)) { VisualTree = zoneChrome };
+                var zoneHover = new Trigger { Property = UIElement.IsMouseOverProperty, Value = true };
+                zoneHover.Setters.Add(new Setter(Border.BackgroundProperty, new SolidColorBrush(WpfColor.FromArgb(175, p.Accent.R, p.Accent.G, p.Accent.B)), "ZoneChrome"));
+                zoneHover.Setters.Add(new Setter(Border.BorderBrushProperty, WpfBrushes.White, "ZoneChrome"));
+                zoneTemplate.Triggers.Add(zoneHover);
+
                 var zoneBtn = new System.Windows.Controls.Button
                 {
                     Width = Math.Max(40, relW * hostW),
@@ -578,6 +606,7 @@ internal static class DeskSpaceSnapZonesV380
                     BorderThickness = new Thickness(2),
                     Foreground = WpfBrushes.White,
                     Cursor = System.Windows.Input.Cursors.Hand,
+                    Template = zoneTemplate,
                     Content = new StackPanel
                     {
                         HorizontalAlignment = WpfHorizontalAlignment.Center,
@@ -922,12 +951,12 @@ internal static class DeskSpaceWindowPowerV380
         var p = DeskSpaceDesignV283.Current;
         var win = DeskSpaceFluentBackdropV380.CreateModernWindow(
             "DeskSpace · Window Power Studio",
-            860,
-            620,
+            920,
+            700,
             owner,
             transient: false);
-        win.MinWidth = 680;
-        win.MinHeight = 500;
+        win.MinWidth = 740;
+        win.MinHeight = 560;
 
         var config = MonitorTopologyV380.LoadConfig();
         var root = new DockPanel { Margin = new Thickness(16) };
@@ -937,15 +966,15 @@ internal static class DeskSpaceWindowPowerV380
             Text = "Configure monitor topology auto-layouts, Snap Zones (Ctrl+Alt+Z), and Always-on-Top pin (Ctrl+Alt+T).",
             Foreground = DeskSpaceDesignV283.Solid(p.Muted),
             FontSize = 12,
-            TextWrapping = TextWrapping.Wrap,
-            Margin = new Thickness(0, 10, 0, 0)
+            TextWrapping = TextWrapping.Wrap
         };
-        DockPanel.SetDock(statusText, Dock.Bottom);
-        root.Children.Add(statusText);
 
-        var body = new StackPanel();
+        // Top 2-column summary: Quick Window Actions | Current Monitor Topology
+        var topGrid = new Grid { Margin = new Thickness(0, 0, 0, 12) };
+        topGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        topGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(12) });
+        topGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.2, GridUnitType.Star) });
 
-        // Quick Actions Card
         var quickStack = new StackPanel();
         quickStack.Children.Add(DeskSpaceFluentBackdropV380.CreateSectionHeader("Quick Window Actions", p));
         var quickRow = new WrapPanel { Orientation = WpfOrientation.Horizontal };
@@ -975,18 +1004,17 @@ internal static class DeskSpaceWindowPowerV380
 
         quickStack.Children.Add(quickRow);
         var quickCard = DeskSpaceFluentBackdropV380.CreateCard(quickStack, p);
-        quickCard.Margin = new Thickness(0, 0, 0, 12);
-        body.Children.Add(quickCard);
+        Grid.SetColumn(quickCard, 0);
+        topGrid.Children.Add(quickCard);
 
-        // Current Monitor Topology Card
         var topoStack = new StackPanel();
         topoStack.Children.Add(DeskSpaceFluentBackdropV380.CreateSectionHeader("Current Monitor Topology", p));
         string currentSig = MonitorTopologyV380.CurrentSignature();
         var sigLabel = new TextBlock
         {
-            Text = $"Topology Signature: {currentSig}",
+            Text = $"Signature: {currentSig}",
             FontFamily = new System.Windows.Media.FontFamily("Consolas, Cascadia Mono, Segoe UI"),
-            FontSize = 13,
+            FontSize = 12.5,
             FontWeight = FontWeights.SemiBold,
             Foreground = DeskSpaceDesignV283.Solid(p.Text),
             TextWrapping = TextWrapping.Wrap,
@@ -998,19 +1026,20 @@ internal static class DeskSpaceWindowPowerV380
         {
             topoStack.Children.Add(new TextBlock
             {
-                Text = $"• {scr.DeviceName}  —  {scr.Bounds.Width}×{scr.Bounds.Height}  {(scr.Primary ? "(Primary)" : "(Secondary)")}  WorkArea: {scr.WorkingArea.Width}×{scr.WorkingArea.Height}",
+                Text = $"• {scr.DeviceName} — {scr.Bounds.Width}×{scr.Bounds.Height} {(scr.Primary ? "(Primary)" : "(Secondary)")} · Work {scr.WorkingArea.Width}×{scr.WorkingArea.Height}",
                 Foreground = DeskSpaceDesignV283.Solid(p.Muted),
-                FontSize = 12,
+                FontSize = 11.5,
+                TextWrapping = TextWrapping.Wrap,
                 Margin = new Thickness(0, 1, 0, 1)
             });
         }
 
         var autoSwitchCheck = new System.Windows.Controls.CheckBox
         {
-            Content = "Auto-apply matching layout when monitor topology changes (1.5s debounce)",
+            Content = "Auto-apply matching layout on monitor topology change (1.5s debounce)",
             IsChecked = config.AutoSwitchEnabled,
             Foreground = DeskSpaceDesignV283.Solid(p.Text),
-            Margin = new Thickness(0, 10, 0, 0)
+            Margin = new Thickness(0, 8, 0, 0)
         };
         autoSwitchCheck.Checked += (_, _) =>
         {
@@ -1028,14 +1057,14 @@ internal static class DeskSpaceWindowPowerV380
         topoStack.Children.Add(autoSwitchCheck);
 
         var topoCard = DeskSpaceFluentBackdropV380.CreateCard(topoStack, p);
-        topoCard.Margin = new Thickness(0, 0, 0, 12);
-        body.Children.Add(topoCard);
+        Grid.SetColumn(topoCard, 2);
+        topGrid.Children.Add(topoCard);
 
-        // Topology -> Layout Binding Editor Card
-        var bindStack = new StackPanel();
-        bindStack.Children.Add(DeskSpaceFluentBackdropV380.CreateSectionHeader("Topology → Layout Bindings", p));
+        DockPanel.SetDock(topGrid, Dock.Top);
+        root.Children.Add(topGrid);
 
-        var sigBox = new System.Windows.Controls.TextBox { Text = currentSig };
+        // Binding editor controls
+        var sigBox = new System.Windows.Controls.TextBox { Text = currentSig, HorizontalAlignment = WpfHorizontalAlignment.Stretch };
         DeskSpaceDesignV283.Input(sigBox, p);
         DeskSpaceFluentBackdropV380.AttachPlaceholder(sigBox, "e.g. P:1920x1080|S:2560x1440");
         var useCurrentSigBtn = DeskSpaceFluentBackdropV380.CreatePillButton("Use Current", () =>
@@ -1044,19 +1073,19 @@ internal static class DeskSpaceWindowPowerV380
             statusText.Text = "Loaded current monitor topology signature.";
         }, false, "Fill with active monitor topology signature");
         useCurrentSigBtn.Margin = new Thickness(8, 0, 0, 0);
-        var sigRow = new DockPanel { Margin = new Thickness(0, 0, 0, 6) };
+        var sigRow = new DockPanel();
         DockPanel.SetDock(useCurrentSigBtn, Dock.Right);
         sigRow.Children.Add(useCurrentSigBtn);
         sigRow.Children.Add(sigBox);
 
-        var profileCombo = new WpfComboBox();
+        var profileCombo = new WpfComboBox { HorizontalAlignment = WpfHorizontalAlignment.Stretch };
         var noProfilesHint = new TextBlock
         {
             Text = "No saved layout profiles yet — click 'Open Saved Layout Profiles...' above first.",
             Foreground = DeskSpaceDesignV283.Solid(DeskSpaceDesignV283.Warning(p)),
             FontSize = 11.5,
             TextWrapping = TextWrapping.Wrap,
-            Margin = new Thickness(0, 2, 0, 4)
+            Margin = new Thickness(0, 2, 0, 6)
         };
         void RefreshProfileCombo()
         {
@@ -1079,7 +1108,7 @@ internal static class DeskSpaceWindowPowerV380
             statusText.Text = $"Refreshed layout profiles ({profileCombo.Items.Count} found).";
         }, false, "Reload saved Window Layout profiles");
         refreshProfilesBtn.Margin = new Thickness(8, 0, 0, 0);
-        var profileRow = new DockPanel { Margin = new Thickness(0, 0, 0, 4) };
+        var profileRow = new DockPanel();
         DockPanel.SetDock(refreshProfilesBtn, Dock.Right);
         profileRow.Children.Add(refreshProfilesBtn);
         profileRow.Children.Add(profileCombo);
@@ -1088,28 +1117,39 @@ internal static class DeskSpaceWindowPowerV380
         {
             Content = "Launch missing allowed .exe apps if not running",
             Foreground = DeskSpaceDesignV283.Solid(p.Text),
-            Margin = new Thickness(0, 4, 0, 6)
+            Margin = new Thickness(0, 2, 0, 6)
         };
 
         var exePathsBox = new System.Windows.Controls.TextBox
         {
             AcceptsReturn = true,
-            Height = 64,
+            Height = 76,
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
             ToolTip = "One full .exe path per line",
-            Margin = new Thickness(0, 0, 0, 8)
+            Margin = new Thickness(0, 0, 0, 6)
         };
         DeskSpaceDesignV283.Input(exePathsBox, p);
         DeskSpaceFluentBackdropV380.AttachPlaceholder(exePathsBox, @"C:\Program Files\...\app.exe (one full path per line)");
 
-        var bindingsList = new System.Windows.Controls.ListBox { Height = 115, Margin = new Thickness(0, 0, 0, 8) };
+        var bindingsList = new System.Windows.Controls.ListBox();
         DeskSpaceDesignV283.Selection(bindingsList, p);
+        ScrollViewer.SetHorizontalScrollBarVisibility(bindingsList, ScrollBarVisibility.Disabled);
+
+        var bindingsPanel = DeskSpaceFluentBackdropV380.CreateListPanel(
+            "Saved Bindings",
+            bindingsList,
+            "No topology bindings saved yet.",
+            out var bindingsCountBadge,
+            out var bindingsEmptyOverlay,
+            p);
 
         void RefreshBindingsList()
         {
             bindingsList.Items.Clear();
             foreach (var b in config.Bindings)
                 bindingsList.Items.Add($"{b.Signature}  →  {b.LayoutProfileName}  (Launch apps: {(b.LaunchMissingApps ? b.AllowedExePaths.Count : 0)})");
+            bindingsCountBadge.Text = config.Bindings.Count.ToString();
+            bindingsEmptyOverlay.Visibility = config.Bindings.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         }
         RefreshBindingsList();
 
@@ -1125,7 +1165,6 @@ internal static class DeskSpaceWindowPowerV380
             exePathsBox.Text = string.Join(Environment.NewLine, b.AllowedExePaths ?? new List<string>());
         };
 
-        var bindBtns = new WrapPanel { Orientation = WpfOrientation.Horizontal };
         var addExeBtn = DeskSpaceFluentBackdropV380.CreatePillButton("Add .exe...", () =>
         {
             var dlg = new OpenFileDialog
@@ -1143,14 +1182,12 @@ internal static class DeskSpaceWindowPowerV380
                     : existing + Environment.NewLine + dlg.FileName;
             }
         }, false, "Browse for an application executable");
-        addExeBtn.Margin = new Thickness(0, 0, 8, 6);
 
         var clearExesBtn = DeskSpaceFluentBackdropV380.CreatePillButton("Clear .exe List", () =>
         {
             exePathsBox.Clear();
             statusText.Text = "Cleared executable path list.";
         }, false, "Clear .exe path box");
-        clearExesBtn.Margin = new Thickness(0, 0, 8, 6);
 
         var saveBindBtn = DeskSpaceFluentBackdropV380.CreatePillButton("Save Binding", () =>
         {
@@ -1182,13 +1219,11 @@ internal static class DeskSpaceWindowPowerV380
                 ? $"Saved binding '{sig}' → '{prof}' (skipped {skippedInvalid} non-existent/non-.exe line(s))."
                 : $"Saved binding: '{sig}' → '{prof}'.";
         }, true, "Save topology binding");
-        saveBindBtn.Margin = new Thickness(0, 0, 8, 6);
 
-        var applyNowBtn = DeskSpaceFluentBackdropV380.CreatePillButton("Apply Current Binding Now", () =>
+        var applyNowBtn = DeskSpaceFluentBackdropV380.CreatePillButton("Apply Current Now", () =>
         {
             statusText.Text = MonitorTopologyV380.ApplyBindingForCurrentTopology(forceIgnoreAutoSwitch: true);
         }, false, "Apply the saved layout for the current monitors");
-        applyNowBtn.Margin = new Thickness(0, 0, 8, 6);
 
         var removeBindBtn = DeskSpaceFluentBackdropV380.CreatePillButton("Remove Selected", () =>
         {
@@ -1200,32 +1235,29 @@ internal static class DeskSpaceWindowPowerV380
             RefreshBindingsList();
             statusText.Text = "Removed topology binding.";
         }, false, "Delete selected binding");
-        removeBindBtn.Margin = new Thickness(0, 0, 8, 6);
 
-        bindBtns.Children.Add(addExeBtn);
-        bindBtns.Children.Add(clearExesBtn);
-        bindBtns.Children.Add(saveBindBtn);
-        bindBtns.Children.Add(applyNowBtn);
-        bindBtns.Children.Add(removeBindBtn);
+        var bottomBar = DeskSpaceFluentBackdropV380.CreateDockedActionBar(
+            statusText,
+            new UIElement[] { addExeBtn, clearExesBtn, removeBindBtn, applyNowBtn, saveBindBtn },
+            p);
+        bottomBar.Margin = new Thickness(0, 12, 0, 0);
+        DockPanel.SetDock(bottomBar, Dock.Bottom);
+        root.Children.Add(bottomBar);
 
-        bindStack.Children.Add(new TextBlock { Text = "Topology Signature", Foreground = DeskSpaceDesignV283.Solid(p.Muted), FontSize = 11.5 });
-        bindStack.Children.Add(sigRow);
-        bindStack.Children.Add(new TextBlock { Text = "Target Layout Profile", Foreground = DeskSpaceDesignV283.Solid(p.Muted), FontSize = 11.5 });
-        bindStack.Children.Add(profileRow);
-        bindStack.Children.Add(noProfilesHint);
-        bindStack.Children.Add(launchAppsCheck);
-        bindStack.Children.Add(new TextBlock { Text = "Allowed .exe paths (one per line)", Foreground = DeskSpaceDesignV283.Solid(p.Muted), FontSize = 11.5 });
-        bindStack.Children.Add(exePathsBox);
-        bindStack.Children.Add(bindBtns);
-        bindStack.Children.Add(bindingsList);
+        var bindDock = new DockPanel();
+        var bindForm = new StackPanel();
+        bindForm.Children.Add(DeskSpaceFluentBackdropV380.CreateSectionHeader("Topology → Layout Bindings", p));
+        bindForm.Children.Add(DeskSpaceFluentBackdropV380.CreateFormGrid(
+            ("Topology Signature", sigRow, new GridLength(1.2, GridUnitType.Star)),
+            ("Target Layout Profile", profileRow, new GridLength(1, GridUnitType.Star))));
+        bindForm.Children.Add(noProfilesHint);
+        bindForm.Children.Add(launchAppsCheck);
+        bindForm.Children.Add(DeskSpaceFluentBackdropV380.CreateLabeledField("Allowed .exe paths (one per line)", exePathsBox, p, 8));
+        DockPanel.SetDock(bindForm, Dock.Top);
+        bindDock.Children.Add(bindForm);
+        bindDock.Children.Add(bindingsPanel);
 
-        body.Children.Add(DeskSpaceFluentBackdropV380.CreateCard(bindStack, p));
-
-        root.Children.Add(new ScrollViewer
-        {
-            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-            Content = body
-        });
+        root.Children.Add(DeskSpaceFluentBackdropV380.CreateCard(bindDock, p));
 
         win.Content = root;
         win.Show();

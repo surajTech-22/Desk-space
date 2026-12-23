@@ -971,9 +971,9 @@ internal static class DeskSpaceRichClipboardV380
             searchBox.Clear();
             searchBox.Focus();
         }, primary: false, "Clear search filter");
-        clearSearchBtn.MinWidth = 30;
-        clearSearchBtn.MinHeight = 28;
-        clearSearchBtn.Padding = new Thickness(8, 2, 8, 2);
+        clearSearchBtn.MinWidth = 34;
+        clearSearchBtn.MinHeight = 36;
+        clearSearchBtn.Padding = new Thickness(10, 4, 10, 4);
         clearSearchBtn.Margin = new Thickness(6, 0, 0, 0);
         DockPanel.SetDock(clearSearchBtn, Dock.Right);
         searchRow.Children.Add(clearSearchBtn);
@@ -997,10 +997,18 @@ internal static class DeskSpaceRichClipboardV380
         var itemsList = new ListBox
         {
             HorizontalContentAlignment = HorizontalAlignment.Stretch,
-            BorderThickness = new Thickness(1),
-            Padding = new Thickness(6)
+            BorderThickness = new Thickness(0),
+            Background = Brushes.Transparent,
+            Padding = new Thickness(2)
         };
         DeskSpaceDesignV283.Selection(itemsList, p);
+        var itemsPanel = DeskSpaceFluentBackdropV380.CreateListPanel(
+            "Captured Clipboard Items",
+            itemsList,
+            "No clipboard items match. Enable Live Capture, click Capture Now, or clear your search filter.",
+            out var itemsCountBadge,
+            out var itemsEmptyOverlay,
+            p);
 
         // Selected item inline action bar
         var actionBarContent = new StackPanel();
@@ -1290,6 +1298,9 @@ internal static class DeskSpaceRichClipboardV380
                     toSelect = lbi;
             }
 
+            itemsCountBadge.Text = itemsList.Items.Count.ToString();
+            itemsEmptyOverlay.Visibility = itemsList.Items.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+
             if (toSelect != null)
                 itemsList.SelectedItem = toSelect;
             else if (itemsList.Items.Count > 0)
@@ -1338,7 +1349,7 @@ internal static class DeskSpaceRichClipboardV380
         DockPanel.SetDock(actionBar, Dock.Bottom);
         root.Children.Add(actionBar);
 
-        root.Children.Add(itemsList);
+        root.Children.Add(itemsPanel);
 
         win.Content = root;
         DeskSpaceFluentBackdropV380.ApplyFadeEntrance(root);
