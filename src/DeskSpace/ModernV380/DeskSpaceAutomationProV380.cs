@@ -895,7 +895,7 @@ internal static class DeskSpaceAutomationProV380
         Action refreshLogs)
     {
         var tab = new TabItem { Header = "Routines" };
-        var root = new DockPanel { Margin = new Thickness(14) };
+        var root = new DockPanel { Margin = new Thickness(0, 4, 0, 0) };
 
         var status = new TextBlock
         {
@@ -929,7 +929,7 @@ internal static class DeskSpaceAutomationProV380
             Foreground = DeskSpaceDesignV283.Solid(p.Muted),
             FontSize = 11.5,
             TextWrapping = TextWrapping.Wrap,
-            Margin = new Thickness(0, 0, 0, 12)
+            Margin = new Thickness(0, 0, 0, 8)
         };
 
         void SyncTriggerUi()
@@ -955,7 +955,7 @@ internal static class DeskSpaceAutomationProV380
             Foreground = DeskSpaceDesignV283.Solid(p.Muted),
             FontSize = 11.5,
             TextWrapping = TextWrapping.Wrap,
-            Margin = new Thickness(0, 0, 0, 8)
+            Margin = new Thickness(0, 0, 0, 6)
         };
 
         System.Windows.Controls.Button? browseTargetBtn = null;
@@ -972,16 +972,69 @@ internal static class DeskSpaceAutomationProV380
             }
         }
 
-        var stepsList = new System.Windows.Controls.ListBox { Height = 124, Margin = new Thickness(0, 0, 0, 10) };
+        var stepsList = new System.Windows.Controls.ListBox
+        {
+            MinHeight = 84,
+            MaxHeight = 116,
+            BorderThickness = new Thickness(1)
+        };
         DeskSpaceDesignV283.Selection(stepsList, p);
         ScrollViewer.SetHorizontalScrollBarVisibility(stepsList, ScrollBarVisibility.Disabled);
+
+        var stepsCountBadge = new TextBlock
+        {
+            Text = "0",
+            FontSize = 11,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = DeskSpaceDesignV283.Solid(p.Muted),
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        var stepsEmptyOverlay = new Border
+        {
+            IsHitTestVisible = false,
+            Padding = new Thickness(12),
+            Visibility = Visibility.Visible,
+            Child = new TextBlock
+            {
+                Text = "No steps added yet — choose an Action above and click Add Step.",
+                FontSize = 12,
+                Foreground = DeskSpaceDesignV283.Solid(p.Muted),
+                TextWrapping = TextWrapping.Wrap,
+                TextAlignment = TextAlignment.Center,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center
+            }
+        };
+        var stepsHeader = new StackPanel { Orientation = WpfOrientation.Horizontal, Margin = new Thickness(0, 0, 0, 6) };
+        stepsHeader.Children.Add(new TextBlock
+        {
+            Text = "Queued Steps",
+            FontSize = 12,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = DeskSpaceDesignV283.Solid(DeskSpaceDesignV283.AccentText(p)),
+            VerticalAlignment = VerticalAlignment.Center
+        });
+        stepsHeader.Children.Add(new Border
+        {
+            CornerRadius = new CornerRadius(10),
+            Background = DeskSpaceDesignV283.Solid(p.Surface),
+            BorderBrush = DeskSpaceDesignV283.Solid(p.Border),
+            BorderThickness = new Thickness(1),
+            Padding = new Thickness(7, 1, 7, 1),
+            Margin = new Thickness(8, 0, 0, 0),
+            VerticalAlignment = VerticalAlignment.Center,
+            Child = stepsCountBadge
+        });
+        var stepsHostGrid = new Grid { Margin = new Thickness(0, 0, 0, 10) };
+        stepsHostGrid.Children.Add(stepsList);
+        stepsHostGrid.Children.Add(stepsEmptyOverlay);
 
         var dryRunBox = new WpfTextBox
         {
             IsReadOnly = true,
             AcceptsReturn = true,
             TextWrapping = TextWrapping.Wrap,
-            Height = 116,
+            Height = 84,
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
             FontFamily = new System.Windows.Media.FontFamily("Consolas, Cascadia Mono, Segoe UI")
         };
@@ -990,6 +1043,15 @@ internal static class DeskSpaceAutomationProV380
 
         var draftActions = new List<RoutineActionV380>();
         Guid? editingId = null;
+
+        void RefreshDraftSteps()
+        {
+            stepsList.Items.Clear();
+            foreach (var a in draftActions)
+                stepsList.Items.Add($"{a.Kind}  →  {a.Target}" + (string.IsNullOrWhiteSpace(a.Label) ? "" : $" [{a.Label}]"));
+            stepsCountBadge.Text = draftActions.Count.ToString();
+            stepsEmptyOverlay.Visibility = draftActions.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        }
 
         var newBtn = DeskSpaceFluentBackdropV380.CreatePillButton("+ New", () =>
         {
@@ -1000,7 +1062,7 @@ internal static class DeskSpaceAutomationProV380
             triggerTypeCombo.SelectedIndex = 0;
             triggerValBox.Text = "";
             draftActions.Clear();
-            stepsList.Items.Clear();
+            RefreshDraftSteps();
             dryRunBox.Text = "";
             SyncTriggerUi();
             status.Text = "Started a new routine draft.";
@@ -1024,13 +1086,6 @@ internal static class DeskSpaceAutomationProV380
                 rulesList.Items.Add($"{(r.Enabled ? "●" : "○")} {r.Name} ({r.Actions.Count})");
             rulesCountBadge.Text = store.Rules.Count.ToString();
             rulesEmptyOverlay.Visibility = store.Rules.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
-        }
-
-        void RefreshDraftSteps()
-        {
-            stepsList.Items.Clear();
-            foreach (var a in draftActions)
-                stepsList.Items.Add($"{a.Kind}  →  {a.Target}" + (string.IsNullOrWhiteSpace(a.Label) ? "" : $" [{a.Label}]"));
         }
 
         RoutineRuleV380 BuildDraftRule() => new(
@@ -1178,14 +1233,22 @@ internal static class DeskSpaceAutomationProV380
             ("Label (Optional)", actionLabelBox, new GridLength(1, GridUnitType.Star)),
             ("", stepButtonsPanel, GridLength.Auto)));
         editor.Children.Add(actionHelp);
-        editor.Children.Add(stepsList);
+        editor.Children.Add(stepsHeader);
+        editor.Children.Add(stepsHostGrid);
 
         editor.Children.Add(DeskSpaceFluentBackdropV380.CreateSectionHeader("Dry-Run Summary", p));
         editor.Children.Add(dryRunBox);
 
         RefreshRulesList();
-        root.Children.Add(DeskSpaceFluentBackdropV380.CreateCardScrollViewer(
-            DeskSpaceFluentBackdropV380.CreateCard(editor, p)));
+        RefreshDraftSteps();
+        var editorScroll = new ScrollViewer
+        {
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            Padding = new Thickness(0, 0, 6, 0),
+            Content = editor
+        };
+        root.Children.Add(DeskSpaceFluentBackdropV380.CreateCard(editorScroll, p));
 
         tab.Content = root;
         return tab;
@@ -1197,7 +1260,7 @@ internal static class DeskSpaceAutomationProV380
         Action refreshLogs)
     {
         var tab = new TabItem { Header = "Per-App Quick Pins" };
-        var root = new DockPanel { Margin = new Thickness(14) };
+        var root = new DockPanel { Margin = new Thickness(0, 4, 0, 0) };
 
         string[] categories = { "Coding", "Accounting", "Meetings", "Design", "Excel", "Documents", "Browser", "Files", "Media", "Other" };
         var catCombo = new WpfComboBox { ItemsSource = categories, SelectedIndex = 0, HorizontalAlignment = HorizontalAlignment.Stretch };
@@ -1333,7 +1396,7 @@ internal static class DeskSpaceAutomationProV380
         out Border emptyOverlay)
     {
         var tab = new TabItem { Header = "Execution Log" };
-        var dock = new DockPanel { Margin = new Thickness(14) };
+        var dock = new DockPanel { Margin = new Thickness(0, 4, 0, 0) };
 
         var refreshBtn = DeskSpaceFluentBackdropV380.CreatePillButton("Refresh", refreshLogs, false, "Reload recent execution entries");
         var listCard = DeskSpaceFluentBackdropV380.CreateListPanel(

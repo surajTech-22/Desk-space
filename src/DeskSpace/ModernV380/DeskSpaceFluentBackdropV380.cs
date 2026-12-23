@@ -729,6 +729,10 @@ internal static class DeskSpaceFluentBackdropV380
         var tbEmpty = new Trigger { Property = TextBox.TextProperty, Value = string.Empty };
         tbEmpty.Setters.Add(new Setter(UIElement.VisibilityProperty, Visibility.Visible, "Watermark"));
         tbTpl.Triggers.Add(tbEmpty);
+        var tbMulti = new Trigger { Property = TextBoxBase.AcceptsReturnProperty, Value = true };
+        tbMulti.Setters.Add(new Setter(TextBlock.TextWrappingProperty, TextWrapping.Wrap, "Watermark"));
+        tbMulti.Setters.Add(new Setter(FrameworkElement.MarginProperty, new Thickness(2, 1, 2, 0), "Watermark"));
+        tbTpl.Triggers.Add(tbMulti);
         var tbHover = new Trigger { Property = UIElement.IsMouseOverProperty, Value = true };
         tbHover.Setters.Add(new Setter(Border.BorderBrushProperty, DeskSpaceDesignV283.Solid(p.Accent), "TbBorder"));
         tbTpl.Triggers.Add(tbHover);
@@ -748,6 +752,9 @@ internal static class DeskSpaceFluentBackdropV380
         tbStyle.Setters.Add(new Setter(TextBoxBase.CaretBrushProperty, DeskSpaceDesignV283.Solid(accentTextColor)));
         tbStyle.Setters.Add(new Setter(TextBoxBase.SelectionBrushProperty, DeskSpaceDesignV283.Solid(p.AccentSoft)));
         tbStyle.Setters.Add(new Setter(FrameworkElement.MinHeightProperty, 36.0));
+        var tbSingleLine = new Trigger { Property = TextBoxBase.AcceptsReturnProperty, Value = false };
+        tbSingleLine.Setters.Add(new Setter(Control.VerticalContentAlignmentProperty, VerticalAlignment.Center));
+        tbStyle.Triggers.Add(tbSingleLine);
         tbStyle.Setters.Add(new Setter(Control.TemplateProperty, tbTpl));
         window.Resources[typeof(TextBox)] = tbStyle;
 
@@ -1550,6 +1557,8 @@ internal static class DeskSpaceFluentBackdropV380
         {
             if (AdornedElement is not TextBox tb || !tb.IsVisible || !string.IsNullOrEmpty(tb.Text) || string.IsNullOrEmpty(_placeholder))
                 return;
+            if (HasTemplateWatermark(tb))
+                return;
 
             var p = DeskSpaceDesignV283.Current;
             var typeface = new Typeface(tb.FontFamily, tb.FontStyle, FontWeights.Normal, tb.FontStretch);
@@ -1583,6 +1592,21 @@ internal static class DeskSpaceFluentBackdropV380
 
     private static readonly ConditionalWeakTable<TextBox, PlaceholderAdorner> AttachedPlaceholders = new();
 
+    internal static bool HasTemplateWatermark(TextBox? box)
+    {
+        if (box == null)
+            return false;
+        try
+        {
+            box.ApplyTemplate();
+            return box.Template?.FindName("Watermark", box) != null;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
     internal static void AttachPlaceholder(TextBox box, string placeholder)
     {
         if (box == null)
@@ -1603,11 +1627,23 @@ internal static class DeskSpaceFluentBackdropV380
 
         void TryAttachToLayer()
         {
-            // When Fluent TextBox template provides its built-in Watermark, skip Window AdornerLayer
-            if (box.Template?.FindName("Watermark", box) != null)
+            if (!box.IsLoaded)
                 return;
 
             var layer = AdornerLayer.GetAdornerLayer(box);
+
+            // When Fluent TextBox template provides its built-in Watermark, never attach Window AdornerLayer
+            if (HasTemplateWatermark(box))
+            {
+                if (layer != null)
+                {
+                    var existingAdorners = layer.GetAdorners(box);
+                    if (existingAdorners != null && existingAdorners.Contains(adorner))
+                        layer.Remove(adorner);
+                }
+                return;
+            }
+
             if (layer == null)
                 return;
             var current = layer.GetAdorners(box);

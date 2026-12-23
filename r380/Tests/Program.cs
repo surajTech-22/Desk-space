@@ -3521,8 +3521,11 @@ internal static class Program
             hostWin.Show();
             hostWin.UpdateLayout();
 
-            Check(tb.Template?.FindName("Watermark", tb) != null,
-                "Fluent TextBox template must include named Watermark TextBlock.");
+            Check((bool)InvokeStatic(backdropType, "HasTemplateWatermark", tb)!,
+                "Fluent TextBox template must include named Watermark TextBlock via HasTemplateWatermark.");
+            var hostAdorners = AdornerLayer.GetAdornerLayer(tb)?.GetAdorners(tb);
+            Check(hostAdorners == null || hostAdorners.All(a => !a.GetType().Name.Contains("PlaceholderAdorner", StringComparison.Ordinal)),
+                "AdornerLayer must not attach duplicate PlaceholderAdorner when Fluent Watermark exists.");
             Check(btn.Template?.FindName("Chrome", btn) is Border chrome && chrome.Padding == new Thickness(22, 12, 22, 12),
                 "DeskSpaceDesignV283.Button Chrome border must bind Padding to custom Button.Padding.");
         }
@@ -3577,6 +3580,27 @@ internal static class Program
                 Check(bottomPt.Y <= contentH + 2.0,
                     $"Automation Pro '{requiredLabel}' button bottom ({bottomPt.Y:F1}) must fit within docked content height ({contentH:F1}).");
             }
+
+            var autoBoxes = WalkVisualAndLogical(autoWin)
+                .OfType<System.Windows.Controls.TextBox>()
+                .Where(b => !string.Equals(b.Name, "PART_EditableTextBox", StringComparison.Ordinal) &&
+                            b.TemplatedParent is not System.Windows.Controls.ComboBox)
+                .ToList();
+            int phCount = 0;
+            foreach (var box in autoBoxes)
+            {
+                Check((bool)InvokeStatic(backdropType, "HasTemplateWatermark", box)!,
+                    $"Automation Pro TextBox '{box.Name}' (Parent={box.Parent?.GetType().Name}) must use the Fluent template Watermark.");
+                var boxAdorners = AdornerLayer.GetAdornerLayer(box)?.GetAdorners(box);
+                Check(boxAdorners == null || boxAdorners.All(a => !a.GetType().Name.Contains("PlaceholderAdorner", StringComparison.Ordinal)),
+                    "No Automation Pro TextBox may have a duplicate PlaceholderAdorner attached.");
+                if (!string.IsNullOrWhiteSpace((string)InvokeStatic(backdropType, "GetPlaceholderText", box)!))
+                    phCount++;
+            }
+            Check(phCount >= 4, $"Expected >= 4 Automation Pro TextBoxes with PlaceholderText, found {phCount}.");
+            bool hasQueuedStepsHeader = WalkVisualAndLogical(autoWin).OfType<TextBlock>()
+                .Any(t => string.Equals(t.Text, "Queued Steps", StringComparison.Ordinal));
+            Check(hasQueuedStepsHeader, "Automation Pro must display the 'Queued Steps' section label.");
         }
         finally
         {
