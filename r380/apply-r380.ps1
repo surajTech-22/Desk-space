@@ -56,8 +56,8 @@ if (Test-Path -LiteralPath $modernDstDir) {
 New-Item -ItemType Directory -Force -Path $modernDstDir | Out-Null
 
 $modernFiles = @(Get-ChildItem -LiteralPath $modernSrcDir -Filter '*.cs' -File | Sort-Object Name)
-if ($modernFiles.Count -lt 17) {
-    throw "R380 expected at least 17 ModernV380 source files, found $($modernFiles.Count)"
+if ($modernFiles.Count -lt 18) {
+    throw "R380 expected at least 18 ModernV380 source files, found $($modernFiles.Count)"
 }
 foreach ($file in $modernFiles) {
     $dstFile = Join-Path $modernDstDir $file.Name
@@ -65,6 +65,17 @@ foreach ($file in $modernFiles) {
     if ((Get-FileHash $file.FullName -Algorithm SHA256).Hash -ne (Get-FileHash $dstFile -Algorithm SHA256).Hash) {
         throw "R380 copy SHA256 mismatch for $($file.Name)"
     }
+}
+
+# 2b. Sync fixed Deck preview V99 (#1 monitor fence, left/right side-aware, theme colors, Deck close/move dismissal)
+$previewSrc = 'src/DeskSpace/DeskSpaceDeckPreviewV99.cs'
+$previewDst = "$dstRoot/DeskSpaceDeckPreviewV99.cs"
+if (!(Test-Path -LiteralPath $previewSrc)) {
+    throw 'R380 missing src/DeskSpace/DeskSpaceDeckPreviewV99.cs'
+}
+Copy-Item -LiteralPath $previewSrc -Destination $previewDst -Force
+if ((Get-FileHash $previewSrc -Algorithm SHA256).Hash -ne (Get-FileHash $previewDst -Algorithm SHA256).Hash) {
+    throw 'R380 DeskSpaceDeckPreviewV99.cs copy SHA256 mismatch'
 }
 
 # 3. Surgical hook: MainWindow.xaml.cs
@@ -1097,6 +1108,25 @@ Swap-R380 @'
         excelWheel?.RefreshThemeV380();
     }
 '@ 'WidgetHost RefreshAppearanceV148 sync sub-donuts'
+Swap-R380 @'
+    private void ToggleDetails(bool show=false)
+    {
+        if (detail?.IsVisible==true) {detail.Close();detail=null;if(!show)return;}
+        detail = new WidgetDetailsWindow(prefs.CenterMode,()=>ReadWorkspace());
+        var a=SystemParameters.WorkArea;
+        detail.Left = Math.Clamp(Left+Width+12,a.Left,Math.Max(a.Left,a.Right-detail.Width));
+        detail.Top = Math.Clamp(Top,a.Top,Math.Max(a.Top,a.Bottom-detail.Height));
+        detail.Show();
+    }
+'@ @'
+    private void ToggleDetails(bool show=false)
+    {
+        if (detail?.IsVisible==true) {detail.Close();detail=null;if(!show)return;}
+        detail = new WidgetDetailsWindow(prefs.CenterMode,()=>ReadWorkspace());
+        DeskSpaceDeckCoordinatorV380.AttachWindowToDeck(detail, this, followDeck: true, applyTheme: true);
+        detail.Show();
+    }
+'@ 'WidgetHost ToggleDetails attach to Deck'
 Finish-Patch $hostPath
 
 # 4b. Surgical hook: DeskSpaceInformationV36.cs (tight concentric clipped bounds & monitor-aware shelf)
@@ -1305,6 +1335,7 @@ Swap-R380 @'
                 EnsureAppInfoLoadedForArc(arcApps[0].Path);
             RenderArc();
             PositionArc();
+            DeskSpaceDeckCoordinatorV380.NotifySubDonutOpened(owner);
             arc.IsOpen=true;
             if(!arcBounds.IsEmpty)
             {
@@ -2740,6 +2771,7 @@ Swap-R380 @'
         warning.Text="";
         headerAddBtn.Visibility=showLegacyHeaderButtons?Visibility.Visible:Visibility.Collapsed;
         headerAppsBtn.Visibility=showLegacyHeaderButtons?Visibility.Visible:Visibility.Collapsed;
+        shelfBorder.BorderBrush=DeskSpaceDesignV283.Solid(DeskSpaceDesignV283.Current.Border);
         if(customWidth.HasValue)
         {
             shelfBorder.Width=customWidth.Value;
@@ -2818,7 +2850,13 @@ Swap-R380 @'
             x-=(owner.Left+x+panelWidth)-(screen.Right-8);
         double y=height+5; // five-DIP gap under the currently visible circle
         double estShelfHeight=shelfBorder.ActualHeight>1?shelfBorder.ActualHeight:Math.Min(shelfBorder.MaxHeight,186);
-        if(owner.Top+y+estShelfHeight>screen.Bottom-8)
+        if(DeskSpaceDeckCoordinatorV380.TryComputeSideOfDeckOffset(
+            owner,panelWidth,estShelfHeight,out double deckDx,out double deckDy))
+        {
+            x=deckDx;
+            y=deckDy;
+        }
+        else if(owner.Top+y+estShelfHeight>screen.Bottom-8)
             y=Math.Max(screen.Top+8-owner.Top,-estShelfHeight-5);
 '@ 'DeskSpaceInformationV36 monitor-aware shelf positioning'
 Swap-R380 @'
@@ -3290,6 +3328,30 @@ Swap-R380 @'
         middleScroll.Dispose();
         vault.Dispose();
 '@ 'DeskSpaceInformationV36 Dispose calloutPill'
+Swap-R380 @'
+        lockTimer.Start();
+    }
+'@ @'
+        lockTimer.Start();
+        DeskSpaceDeckCoordinatorV380.RegisterInformationHost(
+            owner,
+            id=>{if(!disposed)OpenCollection(id);},
+            ()=>{if(!disposed)OpenAppFileInfoShelf();},
+            ()=>{if(!disposed && shelf.IsOpen)UpdateShelfPosition();});
+    }
+'@ 'DeskSpaceInformationV36 RegisterInformationHost in ctor'
+Swap-R380 @'
+    public void Dispose()
+    {
+        if(disposed)return;
+        disposed=true;
+'@ @'
+    public void Dispose()
+    {
+        if(disposed)return;
+        disposed=true;
+        DeskSpaceDeckCoordinatorV380.UnregisterInformationHost(owner);
+'@ 'DeskSpaceInformationV36 UnregisterInformationHost'
 Finish-Patch $infoPath
 
 # 5. Surgical hook: DeskSpaceApplicationsV55.cs (CI R232 baseline does NOT include r262)
@@ -4088,7 +4150,9 @@ Swap-R380 @'
     {
         if(disposed)return;
         group="";childPage=0;ClearActiveAppFilesV380();
-        Render();arc.IsOpen=owner.IsVisible;
+        Render();
+        DeskSpaceDeckCoordinatorV380.NotifySubDonutOpened(owner);
+        arc.IsOpen=owner.IsVisible;
         if(arc.IsOpen && !bounds.IsEmpty)
         {
             DeskSpaceDonutThemeV380.AnimateOpen(
@@ -4845,6 +4909,7 @@ Swap-R380 @'
             pointerTimer.Start();
 '@ @'
             Position();
+            DeskSpaceDeckCoordinatorV380.NotifySubDonutOpened(owner);
             arc.IsOpen=true;
             if(!rootBounds.IsEmpty)
             {
@@ -5044,6 +5109,71 @@ Swap-R380 @'
         calloutPill.Dispose();
         arc.IsOpen=false;shelf.IsOpen=false;
 '@ 'DeskSpaceExcelWheelV42 Dispose calloutPill'
+Swap-R380 @'
+        owner.LocationChanged+=OnOwnerMoved;
+        owner.SizeChanged+=OnOwnerResized;
+    }
+'@ @'
+        owner.LocationChanged+=OnOwnerMoved;
+        owner.SizeChanged+=OnOwnerResized;
+        DeskSpaceDeckCoordinatorV380.SubscribeDeckMoved(owner,OnDeckMovedV380);
+    }
+    private void OnDeckMovedV380()
+    {
+        if(!disposed && shelf.IsOpen)
+            Position();
+    }
+'@ 'DeskSpaceExcelWheelV42 subscribe DeckMoved'
+Swap-R380 @'
+        // Identical reference behavior to Information: shelf BELOW the
+        // whole circle, NOT between branch levels or on top of the wheel.
+        Rect screen=SystemParameters.WorkArea;
+        double panelWidth=shelfBorder.Width;
+        double left=(w-panelWidth)/2;
+        if(owner.Left+left<screen.Left+8)
+            left+=screen.Left+8-(owner.Left+left);
+        if(owner.Left+left+panelWidth>screen.Right-8)
+            left-=owner.Left+left+panelWidth-(screen.Right-8);
+        double bottom=owner.Top+h+5+shelfBorder.MaxHeight;
+        double top=bottom>screen.Bottom-8?
+            -shelfBorder.MaxHeight-6:h+5;
+        shelf.HorizontalOffset=left+(++tick%2)*.001;
+        shelf.VerticalOffset=top+(tick%2)*.001;
+'@ @'
+        Rect screen=DeskSpaceDeckCoordinatorV380.GetActiveMonitorWorkAreaDip(owner);
+        double panelWidth=shelfBorder.Width;
+        double estHeight=shelfBorder.ActualHeight>1
+            ?shelfBorder.ActualHeight
+            :Math.Min(shelfBorder.MaxHeight,210);
+        double left,top;
+        if(DeskSpaceDeckCoordinatorV380.TryComputeSideOfDeckOffset(
+            owner,panelWidth,estHeight,out double deckDx,out double deckDy))
+        {
+            left=deckDx;
+            top=deckDy;
+        }
+        else
+        {
+            left=(w-panelWidth)/2;
+            if(owner.Left+left<screen.Left+8)
+                left+=screen.Left+8-(owner.Left+left);
+            if(owner.Left+left+panelWidth>screen.Right-8)
+                left-=owner.Left+left+panelWidth-(screen.Right-8);
+            double bottom=owner.Top+h+5+shelfBorder.MaxHeight;
+            top=bottom>screen.Bottom-8?
+                -shelfBorder.MaxHeight-6:h+5;
+        }
+        shelf.HorizontalOffset=left+(++tick%2)*.001;
+        shelf.VerticalOffset=top+(tick%2)*.001;
+'@ 'DeskSpaceExcelWheelV42 side-of-Deck shelf placement'
+Swap-R380 @'
+        owner.LocationChanged-=OnOwnerMoved;
+        owner.SizeChanged-=OnOwnerResized;
+'@ @'
+        owner.LocationChanged-=OnOwnerMoved;
+        owner.SizeChanged-=OnOwnerResized;
+        DeskSpaceDeckCoordinatorV380.UnsubscribeDeckMoved(owner,OnDeckMovedV380);
+'@ 'DeskSpaceExcelWheelV42 unsubscribe DeckMoved'
 Finish-Patch $excelWheelPath
 
 # 8e. Surgical hook: RecentFiles.cs
@@ -5102,12 +5232,1294 @@ Swap-R380 @'
         }
     }
 '@ 'RecentFilesService atomic unique-temp Save retry'
+Swap-R380 @'
+    public RecentFilesWindow(RecentFilesService files)
+    {
+        this.files=files;
+'@ @'
+    public RecentFilesWindow(RecentFilesService files)
+    {
+        DeskSpaceDeckCoordinatorV380.AttachWindowToDeck(this,null,followDeck:false,applyTheme:true);
+        this.files=files;
+'@ 'RecentFilesWindow attach to Deck'
 Finish-Patch $recentPath
+
+# 8f. Surgical hook: DeskSpaceStableHoverV93.cs (#2 keep R92-R98/R115/R118 invariants + refine design flow + CloseAll)
+$hoverPath = "$dstRoot/DeskSpaceStableHoverV93.cs"
+Begin-Patch $hoverPath
+Swap-R380 @'
+    private static Popup? activeIconPopup;
+    internal static bool IsHoverActive=>activeIconPopup?.IsOpen==true;
+'@ @'
+    private static Popup? activeIconPopup;
+    private static readonly HashSet<Action> OpenClosersV380=new();
+    internal static bool IsHoverActive=>activeIconPopup?.IsOpen==true || OpenClosersV380.Count>0;
+
+    internal static void CloseAll()
+    {
+        foreach(var close in OpenClosersV380.ToArray())
+        {
+            try{close();}
+            catch{}
+        }
+        activeIconPopup=null;
+    }
+
+    private static ControlTemplate RoundedButtonTemplateV380(DeskSpaceDesignV283.Palette pal,double radius)
+    {
+        var border=new FrameworkElementFactory(typeof(Border)){Name="Chrome"};
+        border.SetValue(Border.CornerRadiusProperty,new CornerRadius(radius));
+        border.SetBinding(Border.BackgroundProperty,new System.Windows.Data.Binding(nameof(Control.Background))
+            {RelativeSource=new System.Windows.Data.RelativeSource(System.Windows.Data.RelativeSourceMode.TemplatedParent)});
+        border.SetBinding(Border.BorderBrushProperty,new System.Windows.Data.Binding(nameof(Control.BorderBrush))
+            {RelativeSource=new System.Windows.Data.RelativeSource(System.Windows.Data.RelativeSourceMode.TemplatedParent)});
+        border.SetBinding(Border.BorderThicknessProperty,new System.Windows.Data.Binding(nameof(Control.BorderThickness))
+            {RelativeSource=new System.Windows.Data.RelativeSource(System.Windows.Data.RelativeSourceMode.TemplatedParent)});
+        border.SetBinding(Border.PaddingProperty,new System.Windows.Data.Binding(nameof(Control.Padding))
+            {RelativeSource=new System.Windows.Data.RelativeSource(System.Windows.Data.RelativeSourceMode.TemplatedParent)});
+        var presenter=new FrameworkElementFactory(typeof(ContentPresenter));
+        presenter.SetBinding(ContentPresenter.HorizontalAlignmentProperty,new System.Windows.Data.Binding(nameof(Control.HorizontalContentAlignment))
+            {RelativeSource=new System.Windows.Data.RelativeSource(System.Windows.Data.RelativeSourceMode.TemplatedParent)});
+        presenter.SetBinding(ContentPresenter.VerticalAlignmentProperty,new System.Windows.Data.Binding(nameof(Control.VerticalContentAlignment))
+            {RelativeSource=new System.Windows.Data.RelativeSource(System.Windows.Data.RelativeSourceMode.TemplatedParent)});
+        border.AppendChild(presenter);
+        var template=new ControlTemplate(typeof(Button)){VisualTree=border};
+        var hover=new Trigger{Property=UIElement.IsMouseOverProperty,Value=true};
+        hover.Setters.Add(new Setter(Border.BackgroundProperty,DeskSpaceDesignV283.Solid(pal.Hover),"Chrome"));
+        hover.Setters.Add(new Setter(Border.BorderBrushProperty,DeskSpaceDesignV283.Solid(pal.Accent),"Chrome"));
+        template.Triggers.Add(hover);
+        var focused=new Trigger{Property=UIElement.IsKeyboardFocusedProperty,Value=true};
+        focused.Setters.Add(new Setter(Border.BorderBrushProperty,DeskSpaceDesignV283.Solid(pal.Accent),"Chrome"));
+        template.Triggers.Add(focused);
+        return template;
+    }
+'@ 'DeskSpaceStableHoverV93 CloseAll and Fluent template'
+Swap-R380 @'
+    internal static Button MakeCloseButton(DeskSpaceRunningAppsV88.Entry window)
+    {
+        var button=new Button{
+            Content="×",
+            Width=22,MinWidth=22,Height=23,MinHeight=23,
+            FontSize=14,FontWeight=FontWeights.Medium,
+            Foreground=Brushes.LightSteelBlue,
+            Background=new SolidColorBrush(Color.FromRgb(45,61,94)),
+            BorderThickness=new Thickness(0),
+            Padding=new Thickness(0),
+            VerticalAlignment=VerticalAlignment.Center,
+            Margin=new Thickness(1,1,2,1),
+            ToolTip="Close this window normally (unsaved work may prompt)"
+        };
+'@ @'
+    internal static Button MakeCloseButton(DeskSpaceRunningAppsV88.Entry window)
+    {
+        var pal=DeskSpaceDesignV283.Current;
+        var button=new Button{
+            Content="×",
+            Width=22,MinWidth=22,Height=23,MinHeight=23,
+            FontSize=14,FontWeight=FontWeights.Medium,
+            Foreground=DeskSpaceDesignV283.Solid(pal.Muted),
+            Background=DeskSpaceDesignV283.Solid(pal.Navigation),
+            BorderThickness=new Thickness(0),
+            Template=RoundedButtonTemplateV380(pal,6),
+            Padding=new Thickness(0),
+            VerticalAlignment=VerticalAlignment.Center,
+            Margin=new Thickness(2,1,2,1),
+            Cursor=Cursors.Hand,
+            ToolTip="Close this window normally (unsaved work may prompt)"
+        };
+'@ 'DeskSpaceStableHoverV93 themed MakeCloseButton'
+Swap-R380 @'
+        var heading=new Border{
+            Background=new SolidColorBrush(Color.FromRgb(39,53,83)),
+            Padding=new Thickness(7,5,6,5),Margin=new Thickness(1,2,1,2),
+            CornerRadius=new CornerRadius(4),Cursor=Cursors.Hand
+        };
+        heading.Child=new TextBlock{
+            Text="▸  Running Apps · "+apps.Count,FontSize=11,
+            Foreground=Brushes.White,FontWeight=FontWeights.SemiBold
+        };
+        // No running apps means no category header; other shelf groups stay.
+        if(apps.Count==0)return heading;
+        // Explicit THREE-column coordinates, never a wrapping row.
+        // The final single-window app belongs in the middle of row two,
+        // not the left side as it was in the old WrapPanel.
+        var iconRow=new Grid{Margin=new Thickness(3),Width=234};
+        for(int col=0;col<3;col++)
+            iconRow.ColumnDefinitions.Add(new ColumnDefinition{
+                Width=new GridLength(78)});
+'@ @'
+        var pal=DeskSpaceDesignV283.Current;
+        var heading=new Border{
+            Background=DeskSpaceDesignV283.Solid(pal.Surface),
+            BorderBrush=DeskSpaceDesignV283.Solid(pal.Border),
+            BorderThickness=new Thickness(1),
+            Padding=new Thickness(9,6,8,6),Margin=new Thickness(1,3,1,3),
+            CornerRadius=new CornerRadius(8),Cursor=Cursors.Hand
+        };
+        heading.Child=new TextBlock{
+            Text="▸  Running Apps · "+apps.Count,FontSize=11,
+            Foreground=DeskSpaceDesignV283.Solid(pal.Text),
+            FontWeight=FontWeights.SemiBold
+        };
+        // No running apps means no category header; other shelf groups stay.
+        if(apps.Count==0)return heading;
+        // Explicit THREE-column coordinates, never a wrapping row.
+        // The final single-window app belongs in the middle of row two,
+        // not the left side as it was in the old WrapPanel.
+        var iconRow=new Grid{Margin=new Thickness(2),Width=246};
+        for(int col=0;col<3;col++)
+            iconRow.ColumnDefinitions.Add(new ColumnDefinition{
+                Width=new GridLength(82)});
+'@ 'DeskSpaceStableHoverV93 themed heading and 3x82 iconRow'
+Swap-R380 @'
+        int liveCount=windows.Count;
+        var iconCard=new Border{
+            Background=new SolidColorBrush(Color.FromRgb(32,44,71)),
+            BorderBrush=new SolidColorBrush(Color.FromRgb(71,85,121)),
+            BorderThickness=new Thickness(1),CornerRadius=new CornerRadius(7),
+            Padding=new Thickness(5),
+            Child=new ScrollViewer{
+                MaxHeight=230,MaxWidth=250,
+                HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled,
+                VerticalScrollBarVisibility=ScrollBarVisibility.Auto,
+                Content=iconRow
+            }
+        };
+        var iconPopup=new Popup{
+            PlacementTarget=heading,Placement=PlacementMode.Right,
+            HorizontalOffset=0,VerticalOffset=0,
+            StaysOpen=true,AllowsTransparency=true,
+            PopupAnimation=PopupAnimation.Fade,Child=iconCard
+        };
+        bool PreferOutwardRight()
+        {
+            try
+            {
+                var card=iconCard.PointToScreen(
+                    new Point(iconCard.ActualWidth/2,0));
+                var deck=heading.PointToScreen(
+                    new Point(heading.ActualWidth/2,0));
+                return deck.X<card.X;
+            }
+            catch(InvalidOperationException){return false;}
+        }
+        // Content width is constrained to actual free monitor space on hover.
+        var windowItems=new StackPanel{MinWidth=0,MaxWidth=268};
+        var windowCard=new Border{
+            Background=new SolidColorBrush(Color.FromRgb(32,44,71)),
+            BorderBrush=new SolidColorBrush(Color.FromRgb(71,85,121)),
+            BorderThickness=new Thickness(1),CornerRadius=new CornerRadius(7),
+            Padding=new Thickness(5),
+            Child=new ScrollViewer{
+                MaxHeight=292,MaxWidth=280,
+                HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled,
+                VerticalScrollBarVisibility=ScrollBarVisibility.Auto,
+                Content=windowItems
+            }
+        };
+'@ @'
+        int liveCount=windows.Count;
+        Action? hideDelegate=null;
+        var cardShadow=pal.HighContrast?null:new System.Windows.Media.Effects.DropShadowEffect{
+            Color=Color.FromRgb(3,9,27),
+            BlurRadius=16,ShadowDepth=4,Opacity=.28};
+        var iconCard=new Border{
+            Background=pal.HighContrast
+                ?DeskSpaceDesignV283.Solid(pal.Surface)
+                :DeskSpaceDesignV283.Gradient(pal.Raised,pal.Navigation,125),
+            BorderBrush=DeskSpaceDesignV283.Solid(pal.Border),
+            BorderThickness=new Thickness(pal.HighContrast?2:1),
+            CornerRadius=new CornerRadius(14),
+            Padding=new Thickness(7),
+            Effect=cardShadow,
+            Child=new ScrollViewer{
+                MaxHeight=248,MaxWidth=264,
+                HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled,
+                VerticalScrollBarVisibility=ScrollBarVisibility.Auto,
+                Content=iconRow
+            }
+        };
+        var iconPopup=new Popup{
+            PlacementTarget=heading,Placement=PlacementMode.Right,
+            HorizontalOffset=0,VerticalOffset=0,
+            StaysOpen=true,AllowsTransparency=true,
+            PopupAnimation=PopupAnimation.Fade,Child=iconCard
+        };
+        bool PreferOutwardRight()
+        {
+            try
+            {
+                var card=iconCard.PointToScreen(
+                    new Point(iconCard.ActualWidth/2,0));
+                var deck=heading.PointToScreen(
+                    new Point(heading.ActualWidth/2,0));
+                return deck.X<card.X;
+            }
+            catch(InvalidOperationException){return false;}
+        }
+        // Content width is constrained to actual free monitor space on hover.
+        var windowItems=new StackPanel{MinWidth=0,MaxWidth=268};
+        var windowCard=new Border{
+            Background=pal.HighContrast
+                ?DeskSpaceDesignV283.Solid(pal.Surface)
+                :DeskSpaceDesignV283.Gradient(pal.Raised,pal.Navigation,125),
+            BorderBrush=DeskSpaceDesignV283.Solid(pal.Border),
+            BorderThickness=new Thickness(pal.HighContrast?2:1),
+            CornerRadius=new CornerRadius(14),
+            Padding=new Thickness(7),
+            Effect=cardShadow,
+            Child=new ScrollViewer{
+                MaxHeight=292,MaxWidth=284,
+                HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled,
+                VerticalScrollBarVisibility=ScrollBarVisibility.Auto,
+                Content=windowItems
+            }
+        };
+'@ 'DeskSpaceStableHoverV93 Fluent iconCard and windowCard'
+Swap-R380 @'
+            windowItems.Children.Add(new TextBlock{
+                Text=pendingName+" · "+pendingWindows.Length+" windows",
+                FontSize=11,Foreground=Brushes.LightSteelBlue,
+                FontWeight=FontWeights.Medium,
+                Margin=new Thickness(6,3,6,6)
+            });
+            foreach(var window in pendingWindows)
+            {
+                var selected=window;
+                var row=new DockPanel{LastChildFill=true,
+                    Tag=selected.Handle,
+                    Background=new SolidColorBrush(Color.FromRgb(45,61,94)),
+                    Margin=new Thickness(2,1,2,1)};
+                var close=MakeCloseButton(selected);
+                close.Click+=(_,_)=>appPreview.Close();
+                close.Click+=(_,_)=>PreserveHoverAfterClose();
+                DockPanel.SetDock(close,Dock.Right);
+                row.Children.Add(close);
+                var choice=new Button{
+                    Content=selected.WindowTitle,FontSize=11,
+                    Foreground=Brushes.White,
+                    Background=Brushes.Transparent,
+                    BorderThickness=new Thickness(0),
+                    HorizontalContentAlignment=HorizontalAlignment.Left,
+                    Padding=new Thickness(7,5,7,5),
+                    MaxWidth=229
+                };
+                choice.Click+=(_,_)=>{
+                    Hide();
+                    DeskSpaceRunningAppsV88.Focus(selected);
+                };
+                row.Children.Add(choice);
+                appPreview.Bind(choice,windowCard,()=>selected);
+                windowItems.Children.Add(row);
+            }
+            windowPopup.IsOpen=true;
+        }
+        hoverIntent.Tick+=(_,_)=>OpenPending();
+        void Hide()
+        {
+            closeRequestedWhileHover=false;
+            positionAtClose=null;
+            bool wasOpen=iconPopup.IsOpen;
+            liveTimer.Stop();
+            hoverIntent.Stop();
+            closeDelay.Stop();
+            appPreview.Close();
+            windowPopup.IsOpen=false;
+            iconPopup.IsOpen=false;
+            if(ReferenceEquals(activeIconPopup,iconPopup))
+                activeIconPopup=null;
+            if(wasOpen)onHoverClosed?.Invoke();
+        }
+'@ @'
+            windowItems.Children.Add(new TextBlock{
+                Text=pendingName+" · "+pendingWindows.Length+" windows",
+                FontSize=11,Foreground=DeskSpaceDesignV283.Solid(pal.Muted),
+                FontWeight=FontWeights.SemiBold,
+                Margin=new Thickness(6,2,6,6)
+            });
+            windowItems.Children.Add(new Border{
+                Height=1,
+                Background=DeskSpaceDesignV283.Solid(pal.Border),
+                Margin=new Thickness(4,0,4,4)
+            });
+            var rowTemplate=RoundedButtonTemplateV380(pal,7);
+            foreach(var window in pendingWindows)
+            {
+                var selected=window;
+                var row=new DockPanel{LastChildFill=true,
+                    Margin=new Thickness(2,1,2,1)};
+                var close=MakeCloseButton(selected);
+                close.Click+=(_,_)=>appPreview.Close();
+                close.Click+=(_,_)=>PreserveHoverAfterClose();
+                DockPanel.SetDock(close,Dock.Right);
+                row.Children.Add(close);
+                var choice=new Button{
+                    Content=selected.WindowTitle,FontSize=11,
+                    Foreground=DeskSpaceDesignV283.Solid(pal.Text),
+                    Background=Brushes.Transparent,
+                    BorderThickness=new Thickness(0),
+                    Template=rowTemplate,
+                    HorizontalContentAlignment=HorizontalAlignment.Left,
+                    Padding=new Thickness(7,5,7,5),
+                    Cursor=Cursors.Hand,
+                    MaxWidth=229
+                };
+                choice.Click+=(_,_)=>{
+                    Hide();
+                    DeskSpaceRunningAppsV88.Focus(selected);
+                };
+                row.Children.Add(choice);
+                appPreview.Bind(choice,windowCard,()=>selected);
+                var rowCard=new Border{
+                    Tag=selected.Handle,
+                    CornerRadius=new CornerRadius(8),
+                    Background=DeskSpaceDesignV283.Solid(pal.Surface),
+                    BorderBrush=DeskSpaceDesignV283.Solid(pal.Border),
+                    BorderThickness=new Thickness(1),
+                    Margin=new Thickness(1,2,1,2),
+                    Child=row
+                };
+                rowCard.MouseEnter+=(_,_)=>{
+                    rowCard.Background=DeskSpaceDesignV283.Solid(pal.Hover);
+                    rowCard.BorderBrush=DeskSpaceDesignV283.Solid(pal.Accent);
+                };
+                rowCard.MouseLeave+=(_,_)=>{
+                    rowCard.Background=DeskSpaceDesignV283.Solid(pal.Surface);
+                    rowCard.BorderBrush=DeskSpaceDesignV283.Solid(pal.Border);
+                };
+                windowItems.Children.Add(rowCard);
+            }
+            windowPopup.IsOpen=true;
+        }
+        hoverIntent.Tick+=(_,_)=>OpenPending();
+        void Hide()
+        {
+            closeRequestedWhileHover=false;
+            positionAtClose=null;
+            bool wasOpen=iconPopup.IsOpen;
+            liveTimer.Stop();
+            hoverIntent.Stop();
+            closeDelay.Stop();
+            appPreview.Close();
+            windowPopup.IsOpen=false;
+            iconPopup.IsOpen=false;
+            heading.Background=DeskSpaceDesignV283.Solid(pal.Surface);
+            heading.BorderBrush=DeskSpaceDesignV283.Solid(pal.Border);
+            if(hideDelegate!=null)OpenClosersV380.Remove(hideDelegate);
+            if(ReferenceEquals(activeIconPopup,iconPopup))
+                activeIconPopup=null;
+            if(wasOpen)onHoverClosed?.Invoke();
+        }
+        hideDelegate=Hide;
+'@ 'DeskSpaceStableHoverV93 themed window rows and Hide lifecycle'
+Swap-R380 @'
+            foreach(var row in windowItems.Children.OfType<DockPanel>().
+'@ @'
+            foreach(var row in windowItems.Children.OfType<FrameworkElement>().
+'@ 'DeskSpaceStableHoverV93 Reconcile rowCard support'
+Swap-R380 @'
+        heading.MouseEnter+=(_,_)=>{
+            KeepOpen();
+            iconPopup.IsOpen=true;
+            activeIconPopup=iconPopup;
+            Reconcile();
+            // WPF decides whether the parent grid opens left or right.
+            // Reorder after that decision; grouped tiles stay on its outer edge.
+            iconCard.Dispatcher.BeginInvoke(new Action(()=>
+                OrderIconTiles(PreferOutwardRight(),windows)),
+                System.Windows.Threading.DispatcherPriority.Loaded);
+            if(iconPopup.IsOpen)liveTimer.Start();
+        };
+        heading.MouseLeave+=(_,_)=>CloseLater();
+        iconCard.MouseEnter+=(_,_)=>KeepOpen();
+        iconCard.MouseLeave+=(_,_)=>{StopIntent();CloseLater();};
+        windowCard.MouseEnter+=(_,_)=>{StopIntent();KeepOpen();};
+        windowCard.MouseLeave+=(_,_)=>CloseLater();
+
+        // Width corresponds to exactly three 78-DIP tiles per row.
+        iconRow.Width=234;
+        foreach(var app in apps)
+        {
+            var matches=DeskSpaceRunningAppsV88.WindowsFor(app,windows).ToArray();
+            if(matches.Length==0)matches=new[]{app};
+            var picture=new StackPanel{Width=68};
+            var source=DeskSpaceApplicationIconsV65.Get(app.Path);
+            if(source!=null)picture.Children.Add(new Image{
+                Source=source,Width=22,Height=22,
+                Margin=new Thickness(0,0,0,2),
+                HorizontalAlignment=HorizontalAlignment.Center
+            });
+            else picture.Children.Add(new TextBlock{
+                Text="▣",FontSize=18,Foreground=Brushes.LightSteelBlue,
+                TextAlignment=TextAlignment.Center
+            });
+            picture.Children.Add(new TextBlock{
+                Text=app.Name,FontSize=10,Foreground=Brushes.White,
+                TextAlignment=TextAlignment.Center,
+                TextTrimming=TextTrimming.CharacterEllipsis
+            });
+            if(matches.Length>1)
+            {
+                var badge=new TextBlock{
+                    Text=matches.Length+" windows",FontSize=9,
+                    Foreground=Brushes.LightSteelBlue,
+                    TextAlignment=TextAlignment.Center
+                };
+                picture.Children.Add(badge);
+                appBadges[app.Name]=badge;
+            }
+            var appButton=new Button{
+                Content=picture,Width=76,MinHeight=49,
+                Margin=new Thickness(1),Padding=new Thickness(2),
+                Foreground=Brushes.White,
+                Background=new SolidColorBrush(Color.FromRgb(45,61,94)),
+                BorderThickness=new Thickness(0)
+            };
+'@ @'
+        heading.MouseEnter+=(_,_)=>{
+            foreach(var other in OpenClosersV380.ToArray())
+                if(!ReferenceEquals(other,hideDelegate))try{other();}catch{}
+            KeepOpen();
+            bool openRight=DeskSpaceDeckCoordinatorV380.ComputeSideForDeckElement(
+                heading,272,gapDip:6);
+            iconPopup.Placement=openRight?PlacementMode.Right:PlacementMode.Left;
+            iconPopup.HorizontalOffset=openRight?6:-6;
+            OrderIconTiles(openRight,windows);
+            heading.Background=DeskSpaceDesignV283.Solid(pal.Hover);
+            heading.BorderBrush=DeskSpaceDesignV283.Solid(pal.Accent);
+            iconPopup.IsOpen=true;
+            activeIconPopup=iconPopup;
+            if(hideDelegate!=null)OpenClosersV380.Add(hideDelegate);
+            Reconcile();
+            // Verify after WPF native placement in case monitor edges flipped the card.
+            iconCard.Dispatcher.BeginInvoke(new Action(()=>
+                OrderIconTiles(PreferOutwardRight(),windows)),
+                System.Windows.Threading.DispatcherPriority.Loaded);
+            if(iconPopup.IsOpen)liveTimer.Start();
+        };
+        heading.MouseLeave+=(_,_)=>CloseLater();
+        iconCard.MouseEnter+=(_,_)=>KeepOpen();
+        iconCard.MouseLeave+=(_,_)=>{StopIntent();CloseLater();};
+        windowCard.MouseEnter+=(_,_)=>{StopIntent();KeepOpen();};
+        windowCard.MouseLeave+=(_,_)=>CloseLater();
+
+        // Width corresponds to exactly three 82-DIP rounded tiles per row.
+        iconRow.Width=246;
+        var tileTemplate=RoundedButtonTemplateV380(pal,10);
+        foreach(var app in apps)
+        {
+            var matches=DeskSpaceRunningAppsV88.WindowsFor(app,windows).ToArray();
+            if(matches.Length==0)matches=new[]{app};
+            var picture=new StackPanel{Width=66};
+            var source=DeskSpaceApplicationIconsV65.Get(app.Path);
+            if(source!=null)picture.Children.Add(new Image{
+                Source=source,Width=24,Height=24,
+                Margin=new Thickness(0,0,0,3),
+                HorizontalAlignment=HorizontalAlignment.Center
+            });
+            else picture.Children.Add(new TextBlock{
+                Text="▣",FontSize=18,Foreground=DeskSpaceDesignV283.Solid(pal.Muted),
+                TextAlignment=TextAlignment.Center
+            });
+            picture.Children.Add(new TextBlock{
+                Text=app.Name,FontSize=10,Foreground=DeskSpaceDesignV283.Solid(pal.Text),
+                FontWeight=FontWeights.Medium,
+                TextAlignment=TextAlignment.Center,
+                TextTrimming=TextTrimming.CharacterEllipsis
+            });
+            if(matches.Length>1)
+            {
+                var badge=new TextBlock{
+                    Text=matches.Length+" windows",FontSize=8.5,
+                    FontWeight=FontWeights.SemiBold,
+                    Foreground=DeskSpaceDesignV283.Solid(DeskSpaceDesignV283.AccentText(pal)),
+                    TextAlignment=TextAlignment.Center
+                };
+                picture.Children.Add(new Border{
+                    Background=DeskSpaceDesignV283.Solid(pal.AccentSoft),
+                    CornerRadius=new CornerRadius(6),
+                    Padding=new Thickness(5,1,5,1),
+                    Margin=new Thickness(0,3,0,0),
+                    HorizontalAlignment=HorizontalAlignment.Center,
+                    Child=badge
+                });
+                appBadges[app.Name]=badge;
+            }
+            var appButton=new Button{
+                Content=picture,Width=76,MinHeight=56,
+                Margin=new Thickness(3),Padding=new Thickness(3,5,3,5),
+                Foreground=DeskSpaceDesignV283.Solid(pal.Text),
+                Background=DeskSpaceDesignV283.Solid(pal.Surface),
+                BorderBrush=DeskSpaceDesignV283.Solid(pal.Border),
+                BorderThickness=new Thickness(1),
+                Template=tileTemplate,
+                Cursor=Cursors.Hand
+            };
+'@ 'DeskSpaceStableHoverV93 side-aware open and themed app tiles'
+Swap-R380 @'
+            if(choices.Length==1)
+            {
+                // A one-window app can be closed directly from its icon.
+                // Multi-window apps expose separate X controls per window.
+                var tile=new Grid{Width=78};
+                tile.Children.Add(appButton);
+                var close=MakeCloseButton(choices[0]);
+                close.Click+=(_,_)=>appPreview.Close();
+                close.Click+=(_,_)=>PreserveHoverAfterClose();
+                close.Width=17;close.MinWidth=17;
+                close.Height=17;close.MinHeight=17;
+                close.FontSize=12;
+                close.HorizontalAlignment=HorizontalAlignment.Right;
+                close.VerticalAlignment=VerticalAlignment.Top;
+                close.Margin=new Thickness(0,0,3,0);
+                tile.Children.Add(close);
+                iconRow.Children.Add(tile);
+                appTiles[app.Name]=tile;
+            }
+'@ @'
+            if(choices.Length==1)
+            {
+                // A one-window app can be closed directly from its icon.
+                // Multi-window apps expose separate X controls per window.
+                var tile=new Grid{Width=82};
+                tile.Children.Add(appButton);
+                var close=MakeCloseButton(choices[0]);
+                close.Click+=(_,_)=>appPreview.Close();
+                close.Click+=(_,_)=>PreserveHoverAfterClose();
+                close.Width=17;close.MinWidth=17;
+                close.Height=17;close.MinHeight=17;
+                close.FontSize=12;
+                close.HorizontalAlignment=HorizontalAlignment.Right;
+                close.VerticalAlignment=VerticalAlignment.Top;
+                close.Margin=new Thickness(0,3,4,0);
+                tile.Children.Add(close);
+                iconRow.Children.Add(tile);
+                appTiles[app.Name]=tile;
+            }
+'@ 'DeskSpaceStableHoverV93 tile spacing for 82px Grid'
+Finish-Patch $hoverPath
+
+# 8g. Surgical hook: DeskSpaceMonitorDockV190.cs
+$dockPath = "$dstRoot/DeskSpaceMonitorDockV190.cs"
+Begin-Patch $dockPath
+Swap-R380 @'
+        void Reposition()
+        {
+            // A tiny alternating horizontal offset requests WPF's Custom
+            // placement callback again, without relocating the OTHER Deck.
+            popup.HorizontalOffset=popup.HorizontalOffset==0?0.001:0;
+        }
+'@ @'
+        void Reposition()
+        {
+            // A tiny alternating horizontal offset requests WPF's Custom
+            // placement callback again, without relocating the OTHER Deck.
+            popup.HorizontalOffset=popup.HorizontalOffset==0?0.001:0;
+            DeskSpaceDeckCoordinatorV380.NotifyDeckMoved(owner);
+        }
+'@ 'DeskSpaceMonitorDockV190 notify DeckMoved on Reposition'
+Swap-R380 @'
+            if(!dragging)
+            {
+                if(!HasDeckDragIntentV289(now.X-startCursor.X,
+                    now.Y-startCursor.Y))return;
+                dragging=true;
+                System.Windows.Input.Mouse.Capture(border);
+            }
+'@ @'
+            if(!dragging)
+            {
+                if(!HasDeckDragIntentV289(now.X-startCursor.X,
+                    now.Y-startCursor.Y))return;
+                dragging=true;
+                DeskSpaceDeckCoordinatorV380.NotifyDeckDragStarted(owner);
+                System.Windows.Input.Mouse.Capture(border);
+            }
+'@ 'DeskSpaceMonitorDockV190 notify DeckDragStarted'
+Swap-R380 @'
+            SetWindowPos(source.Handle,IntPtr.Zero,
+                corrected.Left,corrected.Top,
+                actualWidth,actualHeight,NoZOrder|NoActivate);
+        }
+'@ @'
+            SetWindowPos(source.Handle,IntPtr.Zero,
+                corrected.Left,corrected.Top,
+                actualWidth,actualHeight,NoZOrder|NoActivate);
+            DeskSpaceDeckCoordinatorV380.NotifyDeckMoved(owner);
+        }
+'@ 'DeskSpaceMonitorDockV190 notify DeckMoved after RepairVisible'
+Finish-Patch $dockPath
+
+# 8h. Surgical hook: DeskSpaceDropShelfV15.cs (connect all Deck-hosted popups/sections cleanly)
+$deckPath = "$dstRoot/DeskSpaceDropShelfV15.cs"
+Begin-Patch $deckPath
+Swap-R380 @'
+        if(active)
+        {
+            deckPreview?.Close();
+            popup.IsOpen=false;
+        }
+'@ @'
+        if(active)
+        {
+            deckPreview?.Close();
+            DeskSpaceStableHoverV93.CloseAll();
+            popup.IsOpen=false;
+        }
+'@ 'DeskSpaceDropShelfV15 close hover on Search'
+Swap-R380 @'
+    private string NonAppSignature()=>string.Join("\u001e",
+        held.Concat(detected).Select(x=>x.StagedPath)
+            .Concat(excelMatchesV122.Select(x=>x.Id.ToString()))
+            .Concat(DeskSpaceExcelClipboardV39.SharedClips.Select(x=>x.SourceSheet+":"+x.SourceAddress)));
+'@ @'
+    private string NonAppSignature()=>string.Join("\u001e",
+        held.Concat(detected).Select(x=>x.StagedPath)
+            .Concat(excelMatchesV122.Select(x=>x.Id.ToString()))
+            .Concat(DeskSpaceExcelClipboardV39.SharedClips.Select(x=>x.SourceSheet+":"+x.SourceAddress))
+            .Concat(new[]{DeskSpaceDeckCoordinatorV380.UrgentSignature(host)}));
+'@ 'DeskSpaceDropShelfV15 include urgent items in NonAppSignature'
+Swap-R380 @'
+        popup.Opened+=(_,_)=>SyncNetworkSpeedTimerV373();
+        popup.Closed+=(_,_)=>SyncNetworkSpeedTimerV373();
+'@ @'
+        popup.Opened+=(_,_)=>SyncNetworkSpeedTimerV373();
+        popup.Closed+=(_,_)=>SyncNetworkSpeedTimerV373();
+        popup.Closed+=(_,_)=>{
+            deckPreview?.Close();
+            DeskSpaceStableHoverV93.CloseAll();
+            DeskSpaceDeckCoordinatorV380.NotifyDeckClosed(host);
+        };
+'@ 'DeskSpaceDropShelfV15 dismiss hover popups on Deck close'
+Swap-R380 @'
+        DeskSpaceDeckVisibilityV304.Attach(host,popup,panel);
+'@ @'
+        DeskSpaceDeckVisibilityV304.Attach(host,popup,panel);
+        DeskSpaceDeckCoordinatorV380.RegisterDeck(
+            host,popup,panel,WakeDeckV380,CloseHoverPopupsV380,
+            ShowFilePreviewFromCoordinatorV380);
+'@ 'DeskSpaceDropShelfV15 RegisterDeck in coordinator'
+Swap-R380 @'
+        if(!visible)
+        {
+            deckPreview?.Close();
+            popup.IsOpen=false;
+            runningAppsTimer.Stop();
+            SyncNetworkSpeedTimerV373();
+        }
+'@ @'
+        if(!visible)
+        {
+            deckPreview?.Close();
+            DeskSpaceStableHoverV93.CloseAll();
+            popup.IsOpen=false;
+            runningAppsTimer.Stop();
+            SyncNetworkSpeedTimerV373();
+        }
+'@ 'DeskSpaceDropShelfV15 close hover on DeckVisibilityChanged false'
+Swap-R380 @'
+        bool contents=held.Count+detected.Count+runningApps.Count+
+            excelMatchesV122.Count+DeskSpaceExcelClipboardV39.SharedClips.Count>0 ||
+            DeskSpaceMediaV18.ForHostV378(host)?.DeckVisibleV123==true ||
+            DeskSpaceDeskTouchBridgeV378.HasConnectedDevices;
+'@ @'
+        bool contents=held.Count+detected.Count+runningApps.Count+
+            excelMatchesV122.Count+DeskSpaceExcelClipboardV39.SharedClips.Count>0 ||
+            DeskSpaceMediaV18.ForHostV378(host)?.DeckVisibleV123==true ||
+            DeskSpaceDeskTouchBridgeV378.HasConnectedDevices ||
+            DeskSpaceDeckCoordinatorV380.HasUrgentDeckContent(host);
+'@ 'DeskSpaceDropShelfV15 Visible includes coordinator urgent content'
+Swap-R380 @'
+    private void OnBeforeModalDialogV377()
+    {
+        if(disposed)return;
+        if(!host.Dispatcher.CheckAccess())
+        {
+            host.Dispatcher.BeginInvoke(new Action(OnBeforeModalDialogV377));
+            return;
+        }
+        deckPreview?.Close();
+    }
+'@ @'
+    private void OnBeforeModalDialogV377()
+    {
+        if(disposed)return;
+        if(!host.Dispatcher.CheckAccess())
+        {
+            host.Dispatcher.BeginInvoke(new Action(OnBeforeModalDialogV377));
+            return;
+        }
+        deckPreview?.Close();
+        DeskSpaceStableHoverV93.CloseAll();
+    }
+    private void WakeDeckV380()
+    {
+        if(disposed)return;
+        if(!host.Dispatcher.CheckAccess())
+        {
+            host.Dispatcher.BeginInvoke(new Action(WakeDeckV380));
+            return;
+        }
+        deckDismissed=false;
+        deckMinimized=false;
+        Render();
+    }
+    private void CloseHoverPopupsV380()
+    {
+        deckPreview?.Close();
+        DeskSpaceStableHoverV93.CloseAll();
+    }
+    private bool ShowFilePreviewFromCoordinatorV380(string path)
+    {
+        if(disposed)return false;
+        deckDismissed=false;
+        deckMinimized=false;
+        Render();
+        if(!popup.IsOpen)return false;
+        deckPreview ??= new DeskSpaceDeckPreviewV99(panel);
+        return deckPreview.ShowExplicitFromCoordinator(path);
+    }
+'@ 'DeskSpaceDropShelfV15 coordinator callbacks'
+Swap-R380 @'
+        if(!DeskSpaceDeckVisibilityV89.Visible)
+        {
+            deckPreview?.Close();
+            popup.IsOpen=false;
+            return;
+        }
+        // Opening new apps never resurrects a dismissed deck. A new
+        // held or recently created file does.
+        if(deckDismissed)
+        {
+            string currentNonApp=NonAppSignature();
+            if(held.Count+detected.Count+DeskSpaceExcelClipboardV39.SharedClips.Count>0 &&
+               !string.Equals(currentNonApp,dismissedNonAppSignature,
+                   StringComparison.Ordinal))
+                deckDismissed=false;
+            else
+            {
+                popup.IsOpen=false;
+                return;
+            }
+        }
+        // Display live discovery entries AND existing manually staged files
+        // on exactly the same below-circle Popup, without blocking the ring.
+        detected.RemoveAll(x=>!File.Exists(x.StagedPath));
+        if(held.Count+detected.Count+runningApps.Count+
+            excelMatchesV122.Count+DeskSpaceExcelClipboardV39.SharedClips.Count==0 &&
+            DeskSpaceMediaV18.ForHostV378(host)?.DeckVisibleV123!=true &&
+            !DeskSpaceDeskTouchBridgeV378.HasConnectedDevices && !busy)
+        {
+            popup.IsOpen=false;
+            return;
+        }
+'@ @'
+        if(!DeskSpaceDeckVisibilityV89.Visible)
+        {
+            deckPreview?.Close();
+            DeskSpaceStableHoverV93.CloseAll();
+            popup.IsOpen=false;
+            return;
+        }
+        // Opening new apps never resurrects a dismissed deck. A new
+        // held or recently created file does.
+        if(deckDismissed)
+        {
+            string currentNonApp=NonAppSignature();
+            if((held.Count+detected.Count+DeskSpaceExcelClipboardV39.SharedClips.Count>0 ||
+                DeskSpaceDeckCoordinatorV380.HasUrgentDeckContent(host)) &&
+               !string.Equals(currentNonApp,dismissedNonAppSignature,
+                   StringComparison.Ordinal))
+                deckDismissed=false;
+            else
+            {
+                popup.IsOpen=false;
+                return;
+            }
+        }
+        // Display live discovery entries AND existing manually staged files
+        // on exactly the same below-circle Popup, without blocking the ring.
+        detected.RemoveAll(x=>!File.Exists(x.StagedPath));
+        if(held.Count+detected.Count+runningApps.Count+
+            excelMatchesV122.Count+DeskSpaceExcelClipboardV39.SharedClips.Count==0 &&
+            DeskSpaceMediaV18.ForHostV378(host)?.DeckVisibleV123!=true &&
+            !DeskSpaceDeskTouchBridgeV378.HasConnectedDevices &&
+            !DeskSpaceDeckCoordinatorV380.HasUrgentDeckContent(host) && !busy)
+        {
+            popup.IsOpen=false;
+            return;
+        }
+'@ 'DeskSpaceDropShelfV15 urgent content wakeup in Render'
+Swap-R380 @'
+            dismissedNonAppSignature=NonAppSignature();
+            deckDismissed=true;
+            deckPreview?.Close();
+            popup.IsOpen=false;
+'@ @'
+            dismissedNonAppSignature=NonAppSignature();
+            deckDismissed=true;
+            deckPreview?.Close();
+            DeskSpaceStableHoverV93.CloseAll();
+            popup.IsOpen=false;
+'@ 'DeskSpaceDropShelfV15 close hover on Deck dismiss'
+Swap-R380 @'
+                if(deckMinimized)deckPreview?.Close();
+                Render();
+                SyncNetworkSpeedTimerV373();
+                if(!deckMinimized)
+                    DeskSpaceMonitorDockV190.RequestReflowV314(panel,true);
+'@ @'
+                if(deckMinimized)
+                {
+                    deckPreview?.Close();
+                    DeskSpaceStableHoverV93.CloseAll();
+                }
+                Render();
+                SyncNetworkSpeedTimerV373();
+                if(!deckMinimized)
+                    DeskSpaceMonitorDockV190.RequestReflowV314(panel,true);
+'@ 'DeskSpaceDropShelfV15 close hover on Deck minimize button'
+Swap-R380 @'
+        if(deckMinimized)
+        {
+            deckPreview?.Close();
+            popup.IsOpen=host.IsVisible;
+            SyncNetworkSpeedTimerV373();
+            return;
+        }
+'@ @'
+        if(deckMinimized)
+        {
+            deckPreview?.Close();
+            DeskSpaceStableHoverV93.CloseAll();
+            popup.IsOpen=host.IsVisible;
+            SyncNetworkSpeedTimerV373();
+            return;
+        }
+'@ 'DeskSpaceDropShelfV15 close hover on deckMinimized branch'
+Swap-R380 @'
+        DeskSpaceDeskTouchBridgeV378.AddDeckSection(list);
+'@ @'
+        DeskSpaceDeskTouchBridgeV378.AddDeckSection(list);
+        DeskSpaceDeckCoordinatorV380.AddPriorityDeckSections(host,list,Render);
+'@ 'DeskSpaceDropShelfV15 add priority Deck sections'
+Swap-R380 @'
+        var heldGroup=DeskSpaceShelfGroupsV88.Add(list,"Held Files",
+'@ @'
+        DeskSpaceDeckCoordinatorV380.AddInformationDeckSection(host,list,Render);
+        var heldGroup=DeskSpaceShelfGroupsV88.Add(list,"Held Files",
+'@ 'DeskSpaceDropShelfV15 add Information Deck section'
+Swap-R380 @'
+        DeskSpaceMonitorDockV190.RequestReflowV314(panel,openingV314);
+        SyncNetworkSpeedTimerV373();
+    }
+    public void Dispose()
+    {
+        if(disposed)return;
+'@ @'
+        DeskSpaceMonitorDockV190.RequestReflowV314(panel,openingV314);
+        SyncNetworkSpeedTimerV373();
+        DeskSpaceDeckCoordinatorV380.NotifyDeckMoved(host);
+    }
+    public void Dispose()
+    {
+        if(disposed)return;
+        DeskSpaceDeckCoordinatorV380.UnregisterDeck(host);
+        DeskSpaceStableHoverV93.CloseAll();
+'@ 'DeskSpaceDropShelfV15 NotifyDeckMoved and UnregisterDeck'
+Finish-Patch $deckPath
+
+# 8i. Surgical hook: DeskSpaceDueShelfV74.cs (#4 connect Due Alerts to Deck)
+$duePath = "$dstRoot/DeskSpaceDueShelfV74.cs"
+Begin-Patch $duePath
+Swap-R380 @'
+    private void Reposition()
+    {
+        if(disposed || !shelf.IsVisible)return;
+        var work=SystemParameters.WorkArea;
+'@ @'
+    private void Reposition()
+    {
+        if(disposed || !shelf.IsVisible)return;
+        var work=DeskSpaceDeckCoordinatorV380.GetActiveMonitorWorkAreaDip(owner);
+'@ 'DeskSpaceDueShelfV74 active monitor Reposition'
+Swap-R380 @'
+    private void Render()
+    {
+        if(disposed)return;
+        if(awaiting.Count==0){shelf.Hide();return;}
+        shelf.Content=BuildAlert(awaiting,DateTime.Now,Complete,Dismiss,Snooze);
+        shelf.Height=awaiting.Count>2?258:awaiting.Count==2?196:139;
+        ShowShelf();
+    }
+
+    public void Dispose()
+    {
+        if(disposed)return;
+        disposed=true;timer.Stop();
+'@ @'
+    private void Render()
+    {
+        if(disposed)return;
+        if(awaiting.Count==0)
+        {
+            DeskSpaceDeckCoordinatorV380.ClearDueAlerts(owner);
+            shelf.Hide();
+            return;
+        }
+        var entries=awaiting.Select(a=>
+            new DeskSpaceDeckCoordinatorV380.DueAlertEntry(
+                a.Id,a.Title,a.Due,a.Missed)).ToArray();
+        if(DeskSpaceDeckCoordinatorV380.TryPublishDueAlerts(
+            owner,entries,Complete,Dismiss,Snooze))
+        {
+            shelf.Hide();
+            return;
+        }
+        shelf.Content=BuildAlert(awaiting,DateTime.Now,Complete,Dismiss,Snooze);
+        shelf.Height=awaiting.Count>2?258:awaiting.Count==2?196:139;
+        ShowShelf();
+    }
+
+    public void Dispose()
+    {
+        if(disposed)return;
+        disposed=true;timer.Stop();
+        DeskSpaceDeckCoordinatorV380.ClearDueAlerts(owner);
+'@ 'DeskSpaceDueShelfV74 route into Deck with fallback'
+Finish-Patch $duePath
+
+# 8j. Surgical hook: DeskSpaceReleaseNoticeV137.cs (#6 connect Release Notice to Deck)
+$noticePath = "$dstRoot/DeskSpaceReleaseNoticeV137.cs"
+Begin-Patch $noticePath
+Swap-R380 @'
+    internal static void Show(string channel,string tag)
+    {
+        if(lastNotice==channel+"|"+tag)return;
+        lastNotice=channel+"|"+tag;
+        try
+        {
+            var area=SystemParameters.WorkArea;
+            var window=new Window {
+                Width=350,Height=98,
+                WindowStyle=WindowStyle.None,
+                ResizeMode=ResizeMode.NoResize,
+                AllowsTransparency=true,
+                Background=Brushes.Transparent,
+                Topmost=true,ShowInTaskbar=false,ShowActivated=false,
+                Left=Math.Max(area.Left,area.Right-370),
+                Top=Math.Max(area.Top,area.Bottom-123),
+                Focusable=false,
+                Title="DeskSpace verified update"
+            };
+            var border=new Border {
+                Background=new SolidColorBrush(Color.FromRgb(30,45,70)),
+                BorderBrush=new SolidColorBrush(Color.FromRgb(93,156,213)),
+                BorderThickness=new Thickness(1),
+                CornerRadius=new CornerRadius(9),
+                Padding=new Thickness(14,10,12,10)
+            };
+            var stack=new StackPanel();
+            stack.Children.Add(new TextBlock {
+                Text="DeskSpace update available — "+tag,
+                FontWeight=FontWeights.SemiBold,
+                FontSize=14,Foreground=Brushes.White,
+                TextWrapping=TextWrapping.Wrap
+            });
+            stack.Children.Add(new TextBlock {
+                Text="Official "+channel+" release found. Verifying package for installation.",
+                FontSize=11,
+                Margin=new Thickness(0,5,0,0),
+                TextWrapping=TextWrapping.Wrap,
+                Foreground=Brushes.LightSteelBlue
+            });
+'@ @'
+    internal static void Show(string channel,string tag)
+    {
+        if(lastNotice==channel+"|"+tag)return;
+        lastNotice=channel+"|"+tag;
+        if(DeskSpaceDeckCoordinatorV380.TryPublishReleaseNotice(channel,tag))
+            return;
+        try
+        {
+            var p=DeskSpaceDesignV283.Current;
+            var area=DeskSpaceDeckCoordinatorV380.GetActiveMonitorWorkAreaDip();
+            var window=new Window {
+                Width=350,Height=98,
+                WindowStyle=WindowStyle.None,
+                ResizeMode=ResizeMode.NoResize,
+                AllowsTransparency=true,
+                Background=Brushes.Transparent,
+                Topmost=true,ShowInTaskbar=false,ShowActivated=false,
+                Left=Math.Max(area.Left,area.Right-370),
+                Top=Math.Max(area.Top,area.Bottom-123),
+                Focusable=false,
+                Title="DeskSpace verified update"
+            };
+            var border=new Border {
+                Background=DeskSpaceDesignV283.Gradient(p.Raised,p.Navigation,125),
+                BorderBrush=DeskSpaceDesignV283.Solid(p.Accent),
+                BorderThickness=new Thickness(1.5),
+                CornerRadius=new CornerRadius(12),
+                Padding=new Thickness(14,10,12,10)
+            };
+            var stack=new StackPanel();
+            stack.Children.Add(new TextBlock {
+                Text="DeskSpace update available — "+tag,
+                FontWeight=FontWeights.SemiBold,
+                FontSize=14,Foreground=DeskSpaceDesignV283.Solid(p.Text),
+                TextWrapping=TextWrapping.Wrap
+            });
+            stack.Children.Add(new TextBlock {
+                Text="Official "+channel+" release found. Verifying package for installation.",
+                FontSize=11,
+                Margin=new Thickness(0,5,0,0),
+                TextWrapping=TextWrapping.Wrap,
+                Foreground=DeskSpaceDesignV283.Solid(p.Muted)
+            });
+'@ 'DeskSpaceReleaseNoticeV137 Deck route and themed active-monitor fallback'
+Finish-Patch $noticePath
+
+# 8k. Surgical hook: DeskSpaceFilePreviewV85.cs (#7 monitor fence, theme, Deck preview route)
+$fpPath = "$dstRoot/DeskSpaceFilePreviewV85.cs"
+Begin-Patch $fpPath
+Swap-R380 @'
+    internal static FrameworkElement Create(string path)
+    {
+        var panel=new StackPanel{Margin=new Thickness(12)};
+        var header=new TextBlock{FontSize=13,FontWeight=FontWeights.SemiBold,
+            Text=Path.GetFileName(path),TextWrapping=TextWrapping.Wrap,
+            Foreground=Brushes.White};
+        panel.Children.Add(header);
+        try
+        {
+            if(Directory.Exists(path))
+            {
+                // Direct children only; no recursion or linked-folder traversal.
+                panel.Children.Add(DeskSpaceDocumentMetadataV189.Create(path));
+            }
+            else
+            {
+            if(!File.Exists(path))throw new FileNotFoundException();
+            var info=new FileInfo(path);
+            panel.Children.Add(new TextBlock{Foreground=Brushes.LightSteelBlue,
+                FontSize=11,Text=$"{info.Length:N0} bytes · "+
+                    info.LastWriteTime.ToString("g"),Margin=new Thickness(0,5,0,7)});
+'@ @'
+    internal static FrameworkElement Create(string path)
+    {
+        var pal=DeskSpaceDesignV283.Current;
+        var panel=new StackPanel{Margin=new Thickness(12)};
+        var header=new TextBlock{FontSize=13,FontWeight=FontWeights.SemiBold,
+            Text=Path.GetFileName(path),TextWrapping=TextWrapping.Wrap,
+            Foreground=DeskSpaceDesignV283.Solid(pal.Text)};
+        panel.Children.Add(header);
+        try
+        {
+            if(Directory.Exists(path))
+            {
+                // Direct children only; no recursion or linked-folder traversal.
+                panel.Children.Add(DeskSpaceDocumentMetadataV189.Create(path));
+            }
+            else
+            {
+            if(!File.Exists(path))throw new FileNotFoundException();
+            var info=new FileInfo(path);
+            panel.Children.Add(new TextBlock{Foreground=DeskSpaceDesignV283.Solid(pal.Muted),
+                FontSize=11,Text=$"{info.Length:N0} bytes · "+
+                    info.LastWriteTime.ToString("g"),Margin=new Thickness(0,5,0,7)});
+'@ 'DeskSpaceFilePreviewV85 Create themed header'
+Swap-R380 @'
+                var excerpt=new TextBox{Text=snippet,IsReadOnly=true,
+                    TextWrapping=TextWrapping.Wrap,
+                    VerticalScrollBarVisibility=ScrollBarVisibility.Auto,
+                    Height=195,Width=300,MaxLines=16,
+                    Background=new SolidColorBrush(Color.FromRgb(32,41,65)),
+                    Foreground=Brushes.White};
+                panel.Children.Add(excerpt);
+            }
+            else panel.Children.Add(new TextBlock{
+                Text="Preview is not available for this file type. "+
+                    "Open it in its default application to view the full content.",
+                TextWrapping=TextWrapping.Wrap,MaxWidth=300,
+                Foreground=Brushes.LightSteelBlue});
+            }
+        }
+        catch(Exception ex) when(ex is IOException or UnauthorizedAccessException
+            or ArgumentException or NotSupportedException)
+        {
+            panel.Children.Add(new TextBlock{Text="Cannot preview: "+ex.Message,
+                Foreground=Brushes.LightSteelBlue,TextWrapping=TextWrapping.Wrap});
+        }
+        var open=new Button{Content="Open file or folder",Padding=new Thickness(8,5,8,5),
+            HorizontalAlignment=HorizontalAlignment.Right,
+            Margin=new Thickness(0,7,0,0)};
+        open.Click+=(_,_)=>{
+            if(!File.Exists(path) && !Directory.Exists(path))return;
+            try{Process.Start(new ProcessStartInfo(path){UseShellExecute=true});}
+            catch(Exception e){MessageBox.Show(e.Message,"DeskSpace preview");}
+        };
+        panel.Children.Add(open);
+        return new Border{Child=panel,
+            Background=new SolidColorBrush(Color.FromRgb(24,32,52)),
+            BorderBrush=Brushes.SlateBlue,BorderThickness=new Thickness(1),
+            CornerRadius=new CornerRadius(12),MaxWidth=345};
+    }
+    internal static void Attach(Button trigger,string path)
+    {
+        var popup=new Popup{PlacementTarget=trigger,
+            Placement=PlacementMode.Left,AllowsTransparency=true,
+            StaysOpen=false,Child=Create(path)};
+        trigger.Click+=(_,_)=>popup.IsOpen=!popup.IsOpen;
+    }
+'@ @'
+                var excerpt=new TextBox{Text=snippet,IsReadOnly=true,
+                    TextWrapping=TextWrapping.Wrap,
+                    VerticalScrollBarVisibility=ScrollBarVisibility.Auto,
+                    Height=195,Width=300,MaxLines=16,
+                    Background=DeskSpaceDesignV283.Solid(DeskSpaceDesignV283.InputBg(pal)),
+                    Foreground=DeskSpaceDesignV283.Solid(pal.Text),
+                    BorderBrush=DeskSpaceDesignV283.Solid(pal.Border)};
+                panel.Children.Add(excerpt);
+            }
+            else panel.Children.Add(new TextBlock{
+                Text="Preview is not available for this file type. "+
+                    "Open it in its default application to view the full content.",
+                TextWrapping=TextWrapping.Wrap,MaxWidth=300,
+                Foreground=DeskSpaceDesignV283.Solid(pal.Muted)});
+            }
+        }
+        catch(Exception ex) when(ex is IOException or UnauthorizedAccessException
+            or ArgumentException or NotSupportedException)
+        {
+            panel.Children.Add(new TextBlock{Text="Cannot preview: "+ex.Message,
+                Foreground=DeskSpaceDesignV283.Solid(pal.Muted),TextWrapping=TextWrapping.Wrap});
+        }
+        var open=new Button{Content="Open file or folder",Padding=new Thickness(10,5,10,5),
+            HorizontalAlignment=HorizontalAlignment.Right,
+            Background=DeskSpaceDesignV283.Solid(pal.Accent),
+            Foreground=DeskSpaceDesignV283.Solid(DeskSpaceDesignV283.OnAccent(pal.Accent,pal.HighContrast)),
+            BorderBrush=DeskSpaceDesignV283.Solid(pal.Accent),
+            BorderThickness=new Thickness(1),
+            Margin=new Thickness(0,7,0,0)};
+        open.Click+=(_,_)=>{
+            if(!File.Exists(path) && !Directory.Exists(path))return;
+            try{Process.Start(new ProcessStartInfo(path){UseShellExecute=true});}
+            catch(Exception e){MessageBox.Show(e.Message,"DeskSpace preview");}
+        };
+        panel.Children.Add(open);
+        return new Border{Child=panel,
+            Background=pal.HighContrast
+                ?DeskSpaceDesignV283.Solid(pal.Surface)
+                :DeskSpaceDesignV283.Gradient(pal.Raised,pal.Navigation,125),
+            BorderBrush=DeskSpaceDesignV283.Solid(pal.Border),
+            BorderThickness=new Thickness(pal.HighContrast?2:1),
+            CornerRadius=new CornerRadius(14),MaxWidth=345};
+    }
+    internal static void Attach(Button trigger,string path)
+    {
+        var popup=new Popup{PlacementTarget=trigger,
+            Placement=PlacementMode.Left,AllowsTransparency=true,
+            StaysOpen=false,Child=Create(path)};
+        DeskSpaceMonitorFenceV153.TrackPopup(trigger,popup);
+        trigger.Click+=(_,_)=>{
+            bool openRight=DeskSpaceDeckCoordinatorV380.ComputeSideForDeckElement(trigger,345,gapDip:6);
+            popup.Placement=openRight?PlacementMode.Right:PlacementMode.Left;
+            popup.HorizontalOffset=openRight?6:-6;
+            popup.IsOpen=!popup.IsOpen;
+        };
+    }
+'@ 'DeskSpaceFilePreviewV85 Create body and Attach fence'
+Swap-R380 @'
+        if(classification=="File")
+            Entry("Preview file",()=>{
+                var popup=new Window{Title="DeskSpace file preview",
+                    Width=365,Height=350,ShowInTaskbar=false,
+                    WindowStartupLocation=WindowStartupLocation.CenterScreen,
+                    SizeToContent=SizeToContent.Manual};
+                popup.Content=DeskSpaceFilePreviewV85.Create(text);
+                popup.Show();
+            });
+'@ @'
+        if(classification=="File")
+            Entry("Preview file",()=>{
+                if(DeskSpaceDeckCoordinatorV380.TryShowFilePreviewInDeck(text))
+                    return;
+                var popup=new Window{Title="DeskSpace file preview",
+                    Width=365,Height=360,ShowInTaskbar=false,
+                    SizeToContent=SizeToContent.Manual};
+                DeskSpaceDeckCoordinatorV380.AttachWindowToDeck(
+                    popup,null,followDeck:false,applyTheme:true);
+                popup.Content=DeskSpaceFilePreviewV85.Create(text);
+                popup.Show();
+            });
+'@ 'DeskSpaceClipboardQuickActionsV85 Deck preview route'
+Finish-Patch $fpPath
+
+# 8l. Surgical hooks: Floating mini-windows
+$fnPath = "$dstRoot/FloatingNoteWindow.cs"
+Begin-Patch $fnPath
+Swap-R380 '        WindowStartupLocation = WindowStartupLocation.CenterOwner;' '        DeskSpaceDeckCoordinatorV380.AttachWindowToDeck(this, null, followDeck: false, applyTheme: false);' 'FloatingNoteWindow attach to Deck'
+Finish-Patch $fnPath
+
+$fpwPath = "$dstRoot/FloatingPlannerWindow.cs"
+Begin-Patch $fpwPath
+Swap-R380 '        WindowStartupLocation = WindowStartupLocation.CenterOwner;' '        DeskSpaceDeckCoordinatorV380.AttachWindowToDeck(this, null, followDeck: false, applyTheme: true);' 'FloatingPlannerWindow attach to Deck'
+Finish-Patch $fpwPath
+
+$fdPath = "$dstRoot/FloatingDashboardWindow.cs"
+Begin-Patch $fdPath
+Swap-R380 @'
+        var prefs = WidgetPreferences.Load();
+        var area = SystemParameters.WorkArea;
+        Left = prefs.Left is double x && x >= area.Left && x < area.Right - 80 ? x : Math.Max(area.Left, area.Right - Width - 25);
+        Top = prefs.Top is double y && y >= area.Top && y < area.Bottom - 60 ? y : area.Top + 40;
+'@ @'
+        var prefs = WidgetPreferences.Load();
+        var area = DeskSpaceDeckCoordinatorV380.GetActiveMonitorWorkAreaDip();
+        bool hasSaved = prefs.Left is double x && x >= area.Left && x < area.Right - 80 &&
+                        prefs.Top is double y && y >= area.Top && y < area.Bottom - 60;
+        if (hasSaved)
+        {
+            Left = prefs.Left!.Value;
+            Top = prefs.Top!.Value;
+        }
+        else
+        {
+            DeskSpaceDeckCoordinatorV380.AttachWindowToDeck(this, null, followDeck: false, applyTheme: false);
+        }
+'@ 'FloatingDashboardWindow active monitor and Deck fallback'
+Finish-Patch $fdPath
+
+# 8m. Guarded hooks for optional post-R232 baseline files if present
+if (Test-Path -LiteralPath "$dstRoot/DeskSpacePinnedRecentPickerV262.cs") {
+    Begin-Patch "$dstRoot/DeskSpacePinnedRecentPickerV262.cs"
+    Swap-R380 '        return window;' "        DeskSpaceDeckCoordinatorV380.AttachWindowToDeck(window,owner,followDeck:false,applyTheme:true);`n        return window;" 'DeskSpacePinnedRecentPickerV262 attach to Deck'
+    Finish-Patch "$dstRoot/DeskSpacePinnedRecentPickerV262.cs"
+}
+if (Test-Path -LiteralPath "$dstRoot/DeskSpaceQuickNoteWindowV270.cs") {
+    Begin-Patch "$dstRoot/DeskSpaceQuickNoteWindowV270.cs"
+    Swap-R380 '        quickNoteWindowV270=popup;' "        DeskSpaceDeckCoordinatorV380.AttachWindowToDeck(popup,this,followDeck:false,applyTheme:true);`n        quickNoteWindowV270=popup;" 'DeskSpaceQuickNoteWindowV270 attach to Deck'
+    Finish-Patch "$dstRoot/DeskSpaceQuickNoteWindowV270.cs"
+}
 
 # 9. Post-patch invariants check
 $deckCheck = [IO.File]::ReadAllText("$dstRoot/DeskSpaceDropShelfV15.cs")
 if (([regex]::Matches($deckCheck, 'DeckHeaderButton[(]')).Count -ne 4) {
     throw 'R380 invariant broken: DeskSpaceDropShelfV15 DeckHeaderButton( count != 4'
+}
+if (!$deckCheck.Contains('DeskSpaceDeckCoordinatorV380.RegisterDeck(') -or
+    !$deckCheck.Contains('DeskSpaceDeckCoordinatorV380.AddPriorityDeckSections(') -or
+    !$deckCheck.Contains('DeskSpaceDeckCoordinatorV380.AddInformationDeckSection(')) {
+    throw 'R380 invariant broken: DeskSpaceDropShelfV15 missing Deck coordinator hooks'
+}
+$hoverCheck = [IO.File]::ReadAllText("$dstRoot/DeskSpaceStableHoverV93.cs")
+if (!$hoverCheck.Contains('internal static void CloseAll()')) {
+    throw 'R380 invariant broken: DeskSpaceStableHoverV93 missing CloseAll()'
+}
+$wpCheck = [IO.File]::ReadAllText("$dstRoot/DeskSpaceWindowPreviewV100.cs")
+if ($wpCheck.Contains('DeskSpaceDeckCoordinatorV380')) {
+    throw 'R380 invariant broken: DeskSpaceWindowPreviewV100 must remain untouched'
 }
 $xamlCheck = [IO.File]::ReadAllText("$dstRoot/MainWindow.xaml")
 foreach ($req in @('TextElement.Foreground="#243F5C"', 'Foreground="#1B3A57"', 'Value="#BFDFF4"', 'Ready — Workspace loaded')) {

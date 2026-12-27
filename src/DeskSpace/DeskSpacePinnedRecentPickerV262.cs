@@ -120,6 +120,7 @@ internal static class DeskSpacePinnedRecentPickerV262
         window.Content=new ScrollViewer{
             Content=body,
             VerticalScrollBarVisibility=ScrollBarVisibility.Auto};
+        DeskSpaceDeckCoordinatorV380.AttachWindowToDeck(window,owner,followDeck:false,applyTheme:true);
         return window;
     }
 

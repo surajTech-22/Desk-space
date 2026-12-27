@@ -3658,6 +3658,191 @@ internal static class Program
         }
     }
 
+    private static void TestDeckConnectedPopupsAndDesignFlowV380(Assembly asm)
+    {
+        var coordType = asm.GetType("DeskSpace.DeskSpaceDeckCoordinatorV380", true)!;
+        var dueEntryType = coordType.GetNestedType("DueAlertEntry", BindingFlags.Public | BindingFlags.NonPublic)!;
+        var visType = asm.GetType("DeskSpace.DeskSpaceDeckVisibilityV89", true)!;
+        var previewType = asm.GetType("DeskSpace.DeskSpaceDeckPreviewV99", true)!;
+        var hoverType = asm.GetType("DeskSpace.DeskSpaceStableHoverV93", true)!;
+        var appsType = asm.GetType("DeskSpace.DeskSpaceRunningAppsV88", true)!;
+        var entryType = appsType.GetNestedType("Entry", BindingFlags.Public | BindingFlags.NonPublic)!;
+
+        // 1. ChooseSideOfDeck monitor-edge & negative secondary-monitor placement
+        var rightPref = InvokeStatic(coordType, "ChooseSideOfDeck",
+            200d, 440d, 100d, 380d, 0d, 1920d, 0d, 1040d, 320d, 220d, 8d)!;
+        Check(GetProp<bool>(rightPref, "OpenRight"), "ChooseSideOfDeck should prefer right when space fits.");
+        Check(Math.Abs(GetProp<double>(rightPref, "LeftPx") - 448d) < 0.01,
+            "ChooseSideOfDeck right-side LeftPx should equal deckRight + gap.");
+
+        var leftFlip = InvokeStatic(coordType, "ChooseSideOfDeck",
+            1660d, 1900d, 100d, 380d, 0d, 1920d, 0d, 1040d, 320d, 220d, 8d)!;
+        Check(!GetProp<bool>(leftFlip, "OpenRight"), "ChooseSideOfDeck must flip left near right monitor edge.");
+        Check(Math.Abs(GetProp<double>(leftFlip, "LeftPx") - 1332d) < 0.01,
+            "ChooseSideOfDeck left-flip LeftPx should equal deckLeft - popupWidth - gap.");
+
+        var secMonitor = InvokeStatic(coordType, "ChooseSideOfDeck",
+            -320d, -80d, 100d, 380d, -1920d, 0d, 0d, 1040d, 300d, 200d, 8d)!;
+        Check(!GetProp<bool>(secMonitor, "OpenRight"), "Secondary monitor near edge 0 must flip left.");
+        double secLeft = GetProp<double>(secMonitor, "LeftPx");
+        Check(secLeft >= -1920d && secLeft + 300d <= 0.01,
+            $"Secondary monitor placement {secLeft} must stay inside [-1920, 0].");
+
+        // 2. Deck registration, inline priority notices, Information section, and file preview routing
+        bool origVisible = (bool)visType.GetProperty("Visible", AnyStatic)!.GetValue(null)!;
+        var trySetMethod = visType.GetMethod("TrySet", AnyStatic)!;
+        if (!origVisible)
+        {
+            var args = new object?[] { true, null };
+            trySetMethod.Invoke(null, args);
+        }
+
+        var host = new Window
+        {
+            Width = 140,
+            Height = 140,
+            Left = -32000,
+            Top = -32000,
+            ShowInTaskbar = false,
+            WindowStyle = WindowStyle.None
+        };
+        var deckPopup = new System.Windows.Controls.Primitives.Popup { AllowsTransparency = true };
+        var deckPanel = new Border();
+        string tempPreviewFile = Path.Combine(Path.GetTempPath(), $"deskspace-r380-preview-{Guid.NewGuid():N}.txt");
+        File.WriteAllText(tempPreviewFile, "R380 deck preview verification");
+        try
+        {
+            int wakeCount = 0;
+            int closeHoverCount = 0;
+            string? previewedPath = null;
+            InvokeStatic(coordType, "RegisterDeck",
+                host,
+                deckPopup,
+                deckPanel,
+                new Action(() => wakeCount++),
+                new Action(() => closeHoverCount++),
+                new Func<string, bool>(p => { previewedPath = p; return true; }));
+
+            var alertEntry = Activator.CreateInstance(
+                dueEntryType,
+                Guid.NewGuid(),
+                "Pay GST",
+                DateTime.Now.AddMinutes(-5),
+                true)!;
+            var alertList = (IList)Activator.CreateInstance(typeof(List<>).MakeGenericType(dueEntryType))!;
+            alertList.Add(alertEntry);
+
+            bool dueOk = (bool)InvokeStatic(coordType, "TryPublishDueAlerts",
+                host,
+                alertList,
+                new Action<Guid>(_ => { }),
+                new Action<Guid>(_ => { }),
+                new Action<Guid, int>((_, _) => { }))!;
+            Check(dueOk && wakeCount > 0, "TryPublishDueAlerts must route urgent alerts into the registered Deck.");
+            Check((bool)InvokeStatic(coordType, "HasUrgentDeckContent", host)!,
+                "HasUrgentDeckContent must report true when urgent alerts are active.");
+
+            bool relOk = (bool)InvokeStatic(coordType, "TryPublishReleaseNotice", "stable", "v1.5.1169")!;
+            Check(relOk, "TryPublishReleaseNotice must accept update notice when a Deck is registered.");
+
+            IntPtr hostHwnd = new WindowInteropHelper(host).EnsureHandle();
+            bool pinOk = (bool)InvokeStatic(coordType, "TryPublishPinnedWindowNotice",
+                hostHwnd, "Budget.xlsx - Excel", true, new Action(() => { }))!;
+            Check(pinOk, "TryPublishPinnedWindowNotice must publish pin status into the registered Deck.");
+
+            var deckList = new StackPanel();
+            InvokeStatic(coordType, "AddPriorityDeckSections", host, deckList, new Action(() => { }));
+            Check(deckList.Children.Count == 3,
+                $"Expected 3 priority Deck sections (release + due + pin), found {deckList.Children.Count}.");
+            InvokeStatic(coordType, "RegisterInformationHost",
+                host,
+                new Action<Guid>(_ => { }),
+                new Action(() => { }),
+                new Action(() => { }));
+            InvokeStatic(coordType, "AddInformationDeckSection", host, deckList, new Action(() => { }));
+            InvokeStatic(coordType, "UnregisterInformationHost", host);
+
+            bool filePreviewOk = (bool)InvokeStatic(coordType, "TryShowFilePreviewInDeck", tempPreviewFile)!;
+            Check(filePreviewOk && string.Equals(previewedPath, tempPreviewFile, StringComparison.OrdinalIgnoreCase),
+                "TryShowFilePreviewInDeck must wake the Deck and invoke the Deck preview callback.");
+
+            // 3. #1 DeskSpaceDeckPreviewV99 construction & close lifecycle
+            var previewObj = Activator.CreateInstance(
+                previewType,
+                AnyInstance,
+                null,
+                new object[] { deckPanel },
+                null)!;
+            previewType.GetMethod("Close", AnyInstance)!.Invoke(previewObj, null);
+            ((IDisposable)previewObj).Dispose();
+
+            // 4. #2 DeskSpaceStableHoverV93 preserved R93 invariants + CloseAll
+            var hoverRoot = new StackPanel();
+            var sampleEntry = Activator.CreateInstance(entryType,
+                "notepad",
+                @"C:\Windows\System32\notepad.exe",
+                new IntPtr(9991),
+                "Untitled - Notepad")!;
+            var entryList = (IList)Activator.CreateInstance(typeof(List<>).MakeGenericType(entryType))!;
+            entryList.Add(sampleEntry);
+
+            var heading = (Border)InvokeStatic(hoverType, "Add", hoverRoot, entryList, entryList, null, null)!;
+            Check(heading.Child is TextBlock, "#2 Running Apps heading must preserve TextBlock child (R93 invariant).");
+            Check(heading.Tag is System.Windows.Controls.Primitives.Popup iconPopup &&
+                  ReferenceEquals(iconPopup.PlacementTarget, heading),
+                "#2 Running Apps heading.Tag must remain iconPopup placed on heading.");
+
+            var closeBtn = (Button)InvokeStatic(hoverType, "MakeCloseButton", sampleEntry)!;
+            Check(Equals(closeBtn.Content, "×") && closeBtn.Width <= 22,
+                "#2 MakeCloseButton must preserve compact × button dimensions.");
+            InvokeStatic(hoverType, "CloseAll");
+        }
+        finally
+        {
+            try { InvokeStatic(coordType, "ClearDueAlerts", host); } catch { }
+            try { InvokeStatic(coordType, "TryPublishPinnedWindowNotice", IntPtr.Zero, "", false, null); } catch { }
+            try { InvokeStatic(coordType, "UnregisterDeck", host); } catch { }
+            try { host.Close(); } catch { }
+            try { if (File.Exists(tempPreviewFile)) File.Delete(tempPreviewFile); } catch { }
+            if (!origVisible)
+            {
+                var restoreArgs = new object?[] { false, null };
+                trySetMethod.Invoke(null, restoreArgs);
+            }
+        }
+
+        // 5. Source invariants (#1 monitor fence + side placement, #3 untouched, DropShelf R308/R377 guards)
+        string ResolveSource(string fileName)
+        {
+            string r1 = Path.Combine("DeskSpace_Windows_R1", "DeskSpace", fileName);
+            if (File.Exists(r1)) return r1;
+            string src = Path.Combine("src", "DeskSpace", fileName);
+            if (File.Exists(src)) return src;
+            throw new FileNotFoundException($"Could not locate {fileName}", r1);
+        }
+
+        string previewSrc = File.ReadAllText(ResolveSource("DeskSpaceDeckPreviewV99.cs"));
+        Check(previewSrc.Contains("DeskSpaceMonitorFenceV153.TrackPopup") &&
+              previewSrc.Contains("DeskSpaceDeckCoordinatorV380.ComputeSideForDeckElement"),
+            "#1 DeskSpaceDeckPreviewV99 must use monitor fencing and coordinator side placement.");
+
+        string winPreviewSrc = File.ReadAllText(ResolveSource("DeskSpaceWindowPreviewV100.cs"));
+        Check(!winPreviewSrc.Contains("DeskSpaceDeckCoordinatorV380"),
+            "#3 DeskSpaceWindowPreviewV100 must remain untouched.");
+
+        string dropPath = ResolveSource("DeskSpaceDropShelfV15.cs");
+        string dropSrc = File.ReadAllText(dropPath);
+        Check(System.Text.RegularExpressions.Regex.Matches(dropSrc, @"DeckHeaderButton\(").Count == 4,
+            "R308 invariant broken: DeckHeaderButton( count must remain exactly 4.");
+        Check(dropSrc.Contains("DeskSpaceDeckCoordinatorV380.RegisterDeck"),
+            "DeskSpaceDropShelfV15 must register the Deck with DeskSpaceDeckCoordinatorV380.");
+        if (dropPath.Contains("DeskSpace_Windows_R1", StringComparison.OrdinalIgnoreCase))
+        {
+            Check(!dropSrc.Contains("\"Excel paste\""),
+                "Reconstructed DeskSpaceDropShelfV15 must not reintroduce \"Excel paste\".");
+        }
+    }
+
     [STAThread]
     private static int Main()
     {
@@ -3692,7 +3877,8 @@ internal static class Program
             TestClipboardEcosystemAutomationLocalAiHubV380(asm);
             TestAllPanelsPolishAndAutomationTriggersV380(asm);
             TestWholeAppLayoutAndExcelFixesV380(asm);
-            Console.WriteLine("R380 PASS: All 16 ModernV380 modules, Pinned App Compatible Files (Tally/Excel/Recent-first), and hub invariants verified.");
+            TestDeckConnectedPopupsAndDesignFlowV380(asm);
+            Console.WriteLine("R380 PASS: All 16 ModernV380 modules, Pinned App Compatible Files (Tally/Excel/Recent-first), Deck-connected popups, and hub invariants verified.");
             return 0;
         }
         catch (Exception ex)

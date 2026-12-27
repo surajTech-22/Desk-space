@@ -314,6 +314,11 @@ internal sealed class DeskSpaceInformationV36 : IDisposable
             }
         };
         lockTimer.Start();
+        DeskSpaceDeckCoordinatorV380.RegisterInformationHost(
+            owner,
+            id=>{if(!disposed)OpenCollection(id);},
+            ()=>{if(!disposed)OpenAppFileInfoShelf();},
+            ()=>{if(!disposed && shelf.IsOpen)UpdateShelfPosition();});
     }
     private static Button SmallButton(string text,Action action)
     {
@@ -405,6 +410,7 @@ internal sealed class DeskSpaceInformationV36 : IDisposable
                 EnsureAppInfoLoadedForArc(arcApps[0].Path);
             RenderArc();
             PositionArc();
+            DeskSpaceDeckCoordinatorV380.NotifySubDonutOpened(owner);
             arc.IsOpen=true;
             if(!arcBounds.IsEmpty)
             {
@@ -1551,6 +1557,7 @@ internal sealed class DeskSpaceInformationV36 : IDisposable
         warning.Text="";
         headerAddBtn.Visibility=showLegacyHeaderButtons?Visibility.Visible:Visibility.Collapsed;
         headerAppsBtn.Visibility=showLegacyHeaderButtons?Visibility.Visible:Visibility.Collapsed;
+        shelfBorder.BorderBrush=DeskSpaceDesignV283.Solid(DeskSpaceDesignV283.Current.Border);
         if(customWidth.HasValue)
         {
             shelfBorder.Width=customWidth.Value;
@@ -1619,7 +1626,13 @@ internal sealed class DeskSpaceInformationV36 : IDisposable
             x-=(owner.Left+x+panelWidth)-(screen.Right-8);
         double y=height+5; // five-DIP gap under the currently visible circle
         double estShelfHeight=shelfBorder.ActualHeight>1?shelfBorder.ActualHeight:Math.Min(shelfBorder.MaxHeight,186);
-        if(owner.Top+y+estShelfHeight>screen.Bottom-8)
+        if(DeskSpaceDeckCoordinatorV380.TryComputeSideOfDeckOffset(
+            owner,panelWidth,estShelfHeight,out double deckDx,out double deckDy))
+        {
+            x=deckDx;
+            y=deckDy;
+        }
+        else if(owner.Top+y+estShelfHeight>screen.Bottom-8)
             y=Math.Max(screen.Top+8-owner.Top,-estShelfHeight-5);
         // Force WPF Popup.UpdatePosition even during animation frames whose
         // geometric offsets may otherwise round to the same whole pixel.
@@ -2304,6 +2317,7 @@ internal sealed class DeskSpaceInformationV36 : IDisposable
     {
         if(disposed)return;
         disposed=true;
+        DeskSpaceDeckCoordinatorV380.UnregisterInformationHost(owner);
         arc.IsOpen=false;shelf.IsOpen=false;
         editorActive=false;
         owner.LocationChanged-=OwnerLocationChanged;

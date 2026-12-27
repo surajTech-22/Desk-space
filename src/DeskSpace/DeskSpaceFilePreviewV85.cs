@@ -24,10 +24,11 @@ internal static class DeskSpaceFilePreviewV85
     };
     internal static FrameworkElement Create(string path)
     {
+        var pal=DeskSpaceDesignV283.Current;
         var panel=new StackPanel{Margin=new Thickness(12)};
         var header=new TextBlock{FontSize=13,FontWeight=FontWeights.SemiBold,
             Text=Path.GetFileName(path),TextWrapping=TextWrapping.Wrap,
-            Foreground=Brushes.White};
+            Foreground=DeskSpaceDesignV283.Solid(pal.Text)};
         panel.Children.Add(header);
         try
         {
@@ -40,7 +41,7 @@ internal static class DeskSpaceFilePreviewV85
             {
             if(!File.Exists(path))throw new FileNotFoundException();
             var info=new FileInfo(path);
-            panel.Children.Add(new TextBlock{Foreground=Brushes.LightSteelBlue,
+            panel.Children.Add(new TextBlock{Foreground=DeskSpaceDesignV283.Solid(pal.Muted),
                 FontSize=11,Text=$"{info.Length:N0} bytes · "+
                     info.LastWriteTime.ToString("g"),Margin=new Thickness(0,5,0,7)});
             string extension=info.Extension.ToLowerInvariant();
@@ -95,25 +96,30 @@ internal static class DeskSpaceFilePreviewV85
                     TextWrapping=TextWrapping.Wrap,
                     VerticalScrollBarVisibility=ScrollBarVisibility.Auto,
                     Height=195,Width=300,MaxLines=16,
-                    Background=new SolidColorBrush(Color.FromRgb(32,41,65)),
-                    Foreground=Brushes.White};
+                    Background=DeskSpaceDesignV283.Solid(DeskSpaceDesignV283.InputBg(pal)),
+                    Foreground=DeskSpaceDesignV283.Solid(pal.Text),
+                    BorderBrush=DeskSpaceDesignV283.Solid(pal.Border)};
                 panel.Children.Add(excerpt);
             }
             else panel.Children.Add(new TextBlock{
                 Text="Preview is not available for this file type. "+
                     "Open it in its default application to view the full content.",
                 TextWrapping=TextWrapping.Wrap,MaxWidth=300,
-                Foreground=Brushes.LightSteelBlue});
+                Foreground=DeskSpaceDesignV283.Solid(pal.Muted)});
             }
         }
         catch(Exception ex) when(ex is IOException or UnauthorizedAccessException
             or ArgumentException or NotSupportedException)
         {
             panel.Children.Add(new TextBlock{Text="Cannot preview: "+ex.Message,
-                Foreground=Brushes.LightSteelBlue,TextWrapping=TextWrapping.Wrap});
+                Foreground=DeskSpaceDesignV283.Solid(pal.Muted),TextWrapping=TextWrapping.Wrap});
         }
-        var open=new Button{Content="Open file or folder",Padding=new Thickness(8,5,8,5),
+        var open=new Button{Content="Open file or folder",Padding=new Thickness(10,5,10,5),
             HorizontalAlignment=HorizontalAlignment.Right,
+            Background=DeskSpaceDesignV283.Solid(pal.Accent),
+            Foreground=DeskSpaceDesignV283.Solid(DeskSpaceDesignV283.OnAccent(pal.Accent,pal.HighContrast)),
+            BorderBrush=DeskSpaceDesignV283.Solid(pal.Accent),
+            BorderThickness=new Thickness(1),
             Margin=new Thickness(0,7,0,0)};
         open.Click+=(_,_)=>{
             if(!File.Exists(path) && !Directory.Exists(path))return;
@@ -122,16 +128,25 @@ internal static class DeskSpaceFilePreviewV85
         };
         panel.Children.Add(open);
         return new Border{Child=panel,
-            Background=new SolidColorBrush(Color.FromRgb(24,32,52)),
-            BorderBrush=Brushes.SlateBlue,BorderThickness=new Thickness(1),
-            CornerRadius=new CornerRadius(12),MaxWidth=345};
+            Background=pal.HighContrast
+                ?DeskSpaceDesignV283.Solid(pal.Surface)
+                :DeskSpaceDesignV283.Gradient(pal.Raised,pal.Navigation,125),
+            BorderBrush=DeskSpaceDesignV283.Solid(pal.Border),
+            BorderThickness=new Thickness(pal.HighContrast?2:1),
+            CornerRadius=new CornerRadius(14),MaxWidth=345};
     }
     internal static void Attach(Button trigger,string path)
     {
         var popup=new Popup{PlacementTarget=trigger,
             Placement=PlacementMode.Left,AllowsTransparency=true,
             StaysOpen=false,Child=Create(path)};
-        trigger.Click+=(_,_)=>popup.IsOpen=!popup.IsOpen;
+        DeskSpaceMonitorFenceV153.TrackPopup(trigger,popup);
+        trigger.Click+=(_,_)=>{
+            bool openRight=DeskSpaceDeckCoordinatorV380.ComputeSideForDeckElement(trigger,345,gapDip:6);
+            popup.Placement=openRight?PlacementMode.Right:PlacementMode.Left;
+            popup.HorizontalOffset=openRight?6:-6;
+            popup.IsOpen=!popup.IsOpen;
+        };
     }
 }
 
@@ -162,10 +177,13 @@ internal static class DeskSpaceClipboardQuickActionsV85
             Entry("Open URL in default browser",()=>SafeOpen(url));
         if(classification=="File")
             Entry("Preview file",()=>{
+                if(DeskSpaceDeckCoordinatorV380.TryShowFilePreviewInDeck(text))
+                    return;
                 var popup=new Window{Title="DeskSpace file preview",
-                    Width=365,Height=350,ShowInTaskbar=false,
-                    WindowStartupLocation=WindowStartupLocation.CenterScreen,
+                    Width=365,Height=360,ShowInTaskbar=false,
                     SizeToContent=SizeToContent.Manual};
+                DeskSpaceDeckCoordinatorV380.AttachWindowToDeck(
+                    popup,null,followDeck:false,applyTheme:true);
                 popup.Content=DeskSpaceFilePreviewV85.Create(text);
                 popup.Show();
             });

@@ -881,12 +881,26 @@ internal static class DeskSpaceWindowPowerV380
         }
 
         isTopmost = !wasTopmost;
-        ShowTopmostPill(windowTitle, isTopmost);
+        ShowTopmostPill(hwnd, windowTitle, isTopmost);
         return true;
     }
 
-    private static void ShowTopmostPill(string windowTitle, bool pinned)
+    private static void TryUnpinByHwnd(IntPtr hwnd)
     {
+        try
+        {
+            if (hwnd != IntPtr.Zero)
+                SetWindowPos(hwnd, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        }
+        catch { }
+    }
+
+    private static void ShowTopmostPill(IntPtr hwnd, string windowTitle, bool pinned)
+    {
+        if (DeskSpaceDeckCoordinatorV380.TryPublishPinnedWindowNotice(
+            hwnd, windowTitle, pinned, pinned ? () => TryUnpinByHwnd(hwnd) : null))
+            return;
+
         var app = Application.Current;
         if (app == null)
             return;
@@ -926,7 +940,7 @@ internal static class DeskSpaceWindowPowerV380
                     }
                 };
 
-                var area = SystemParameters.WorkArea;
+                var area = DeskSpaceDeckCoordinatorV380.GetActiveMonitorWorkAreaDip();
                 pill.Loaded += (_, _) =>
                 {
                     pill.Left = area.Left + (area.Width - pill.ActualWidth) / 2;

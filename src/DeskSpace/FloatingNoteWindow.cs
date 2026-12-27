@@ -16,7 +16,7 @@ public sealed class FloatingNoteWindow : Window
         Title = "Sticky Note — " + note.Title;
         Width = 340; Height = 330; Topmost = true;
         Background = new SolidColorBrush(Color.FromRgb(255, 249, 211));
-        WindowStartupLocation = WindowStartupLocation.CenterOwner;
+        DeskSpaceDeckCoordinatorV380.AttachWindowToDeck(this, null, followDeck: false, applyTheme: false);
         var root = new DockPanel { Margin = new Thickness(10) };
         var toolbar = new StackPanel { Orientation = Orientation.Horizontal };
         var pin = new CheckBox { Content = "Always on top", IsChecked = true, Margin = new Thickness(0, 0, 18, 6) };

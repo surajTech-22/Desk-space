@@ -104,6 +104,7 @@ public sealed class RecentFilesWindow : Window
     public RecentFilesWindow(RecentFilesService files)
     {
         this.files=files;Title="DeskSpace · Recent files";Width=740;Height=525;
+        DeskSpaceDeckCoordinatorV380.AttachWindowToDeck(this,null,followDeck:false,applyTheme:true);
         var root=new DockPanel();var top=new StackPanel{Orientation=Orientation.Vertical};
         var buttons=new WrapPanel{Margin=new Thickness(10,0,0,5)};
         Add("Open",()=>Selected(Launch));Add("Open folder",()=>Selected(OpenFolder));

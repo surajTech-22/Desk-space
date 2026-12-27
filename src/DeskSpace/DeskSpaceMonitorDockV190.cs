@@ -367,6 +367,7 @@ internal static class DeskSpaceMonitorDockV190
             // A tiny alternating horizontal offset requests WPF's Custom
             // placement callback again, without relocating the OTHER Deck.
             popup.HorizontalOffset=popup.HorizontalOffset==0?0.001:0;
+            DeskSpaceDeckCoordinatorV380.NotifyDeckMoved(owner);
         }
         void LoadPosition()
         {
@@ -459,6 +460,7 @@ internal static class DeskSpaceMonitorDockV190
                 if(!HasDeckDragIntentV289(now.X-startCursor.X,
                     now.Y-startCursor.Y))return;
                 dragging=true;
+                DeskSpaceDeckCoordinatorV380.NotifyDeckDragStarted(owner);
                 System.Windows.Input.Mouse.Capture(border);
             }
             shift=DeskSpaceDeckOffsetV228.Clamp(new(
@@ -585,6 +587,7 @@ internal static class DeskSpaceMonitorDockV190
             SetWindowPos(source.Handle,IntPtr.Zero,
                 corrected.Left,corrected.Top,
                 actualWidth,actualHeight,NoZOrder|NoActivate);
+            DeskSpaceDeckCoordinatorV380.NotifyDeckMoved(owner);
         }
         void RepairLater()
         {

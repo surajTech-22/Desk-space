@@ -681,7 +681,9 @@ internal sealed class DeskSpaceApplicationsV55 : IDisposable
     {
         if(disposed)return;
         group="";childPage=0;ClearActiveAppFilesV380();
-        Render();arc.IsOpen=owner.IsVisible;
+        Render();
+        DeskSpaceDeckCoordinatorV380.NotifySubDonutOpened(owner);
+        arc.IsOpen=owner.IsVisible;
         if(arc.IsOpen && !bounds.IsEmpty)
         {
             DeskSpaceDonutThemeV380.AnimateOpen(

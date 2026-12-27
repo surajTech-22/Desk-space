@@ -286,7 +286,7 @@ internal sealed class DeskSpaceDueShelfV74 : IDisposable
     private void Reposition()
     {
         if(disposed || !shelf.IsVisible)return;
-        var work=SystemParameters.WorkArea;
+        var work=DeskSpaceDeckCoordinatorV380.GetActiveMonitorWorkAreaDip(owner);
         var bounds=PlaceAtCircle(new Rect(owner.Left,owner.Top,
             owner.ActualWidth>0?owner.ActualWidth:owner.Width,
             owner.ActualHeight>0?owner.ActualHeight:owner.Height),
@@ -480,7 +480,21 @@ internal sealed class DeskSpaceDueShelfV74 : IDisposable
     private void Render()
     {
         if(disposed)return;
-        if(awaiting.Count==0){shelf.Hide();return;}
+        if(awaiting.Count==0)
+        {
+            DeskSpaceDeckCoordinatorV380.ClearDueAlerts(owner);
+            shelf.Hide();
+            return;
+        }
+        var entries=awaiting.Select(a=>
+            new DeskSpaceDeckCoordinatorV380.DueAlertEntry(
+                a.Id,a.Title,a.Due,a.Missed)).ToArray();
+        if(DeskSpaceDeckCoordinatorV380.TryPublishDueAlerts(
+            owner,entries,Complete,Dismiss,Snooze))
+        {
+            shelf.Hide();
+            return;
+        }
         shelf.Content=BuildAlert(awaiting,DateTime.Now,Complete,Dismiss,Snooze);
         shelf.Height=awaiting.Count>2?258:awaiting.Count==2?196:139;
         ShowShelf();
@@ -490,6 +504,7 @@ internal sealed class DeskSpaceDueShelfV74 : IDisposable
     {
         if(disposed)return;
         disposed=true;timer.Stop();
+        DeskSpaceDeckCoordinatorV380.ClearDueAlerts(owner);
         if(dataWatcher!=null)
         {
             dataWatcher.EnableRaisingEvents=false;

@@ -28,9 +28,18 @@ public sealed class FloatingDashboardWindow : Window
         ShowInTaskbar = false; Topmost = true; WindowStyle = WindowStyle.ToolWindow;
         Background = Brushes.White; WindowStartupLocation = WindowStartupLocation.Manual;
         var prefs = WidgetPreferences.Load();
-        var area = SystemParameters.WorkArea;
-        Left = prefs.Left is double x && x >= area.Left && x < area.Right - 80 ? x : Math.Max(area.Left, area.Right - Width - 25);
-        Top = prefs.Top is double y && y >= area.Top && y < area.Bottom - 60 ? y : area.Top + 40;
+        var area = DeskSpaceDeckCoordinatorV380.GetActiveMonitorWorkAreaDip();
+        bool hasSaved = prefs.Left is double x && x >= area.Left && x < area.Right - 80 &&
+                        prefs.Top is double y && y >= area.Top && y < area.Bottom - 60;
+        if (hasSaved)
+        {
+            Left = prefs.Left!.Value;
+            Top = prefs.Top!.Value;
+        }
+        else
+        {
+            DeskSpaceDeckCoordinatorV380.AttachWindowToDeck(this, null, followDeck: false, applyTheme: false);
+        }
 
         var layout = new DockPanel { Margin = new Thickness(12) };
         var top = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 8) };

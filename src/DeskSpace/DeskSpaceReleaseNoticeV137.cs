@@ -17,9 +17,12 @@ internal static class DeskSpaceReleaseNoticeV137
     {
         if(lastNotice==channel+"|"+tag)return;
         lastNotice=channel+"|"+tag;
+        if(DeskSpaceDeckCoordinatorV380.TryPublishReleaseNotice(channel,tag))
+            return;
         try
         {
-            var area=SystemParameters.WorkArea;
+            var p=DeskSpaceDesignV283.Current;
+            var area=DeskSpaceDeckCoordinatorV380.GetActiveMonitorWorkAreaDip();
             var window=new Window {
                 Width=350,Height=98,
                 WindowStyle=WindowStyle.None,
@@ -33,17 +36,17 @@ internal static class DeskSpaceReleaseNoticeV137
                 Title="DeskSpace verified update"
             };
             var border=new Border {
-                Background=new SolidColorBrush(Color.FromRgb(30,45,70)),
-                BorderBrush=new SolidColorBrush(Color.FromRgb(93,156,213)),
-                BorderThickness=new Thickness(1),
-                CornerRadius=new CornerRadius(9),
+                Background=DeskSpaceDesignV283.Gradient(p.Raised,p.Navigation,125),
+                BorderBrush=DeskSpaceDesignV283.Solid(p.Accent),
+                BorderThickness=new Thickness(1.5),
+                CornerRadius=new CornerRadius(12),
                 Padding=new Thickness(14,10,12,10)
             };
             var stack=new StackPanel();
             stack.Children.Add(new TextBlock {
                 Text="DeskSpace update available — "+tag,
                 FontWeight=FontWeights.SemiBold,
-                FontSize=14,Foreground=Brushes.White,
+                FontSize=14,Foreground=DeskSpaceDesignV283.Solid(p.Text),
                 TextWrapping=TextWrapping.Wrap
             });
             stack.Children.Add(new TextBlock {
@@ -51,7 +54,7 @@ internal static class DeskSpaceReleaseNoticeV137
                 FontSize=11,
                 Margin=new Thickness(0,5,0,0),
                 TextWrapping=TextWrapping.Wrap,
-                Foreground=Brushes.LightSteelBlue
+                Foreground=DeskSpaceDesignV283.Solid(p.Muted)
             });
             border.Child=stack;
             window.Content=border;

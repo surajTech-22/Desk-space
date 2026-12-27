@@ -111,6 +111,7 @@ internal sealed class DeskSpaceDropShelfV15 : IDisposable
         if(active)
         {
             deckPreview?.Close();
+            DeskSpaceStableHoverV93.CloseAll();
             popup.IsOpen=false;
         }
         else Render();
@@ -125,7 +126,8 @@ internal sealed class DeskSpaceDropShelfV15 : IDisposable
             .Concat(excelMatchesV122.Select(x=>x.Id.ToString()))
             .Concat(DeskSpaceExcelClipboardV39.SharedClips.Select(x=>x.SourceSheet+":"+x.SourceAddress))
             .Concat(recognizedFolderV363.Select(x=>
-                x.Folder+"|"+x.AppId+"|"+recognizedFolderEpochV363)));
+                x.Folder+"|"+x.AppId+"|"+recognizedFolderEpochV363))
+            .Concat(new[]{DeskSpaceDeckCoordinatorV380.UrgentSignature(host)}));
     private IReadOnlyList<DeskSpaceRunningAppsV88.Entry> runningApps=
         Array.Empty<DeskSpaceRunningAppsV88.Entry>();
     private readonly DispatcherTimer runningAppsTimer=new(){
@@ -294,6 +296,11 @@ internal sealed class DeskSpaceDropShelfV15 : IDisposable
         networkSpeedTimerV373.Tick+=(_,_)=>RefreshNetworkSpeedV372();
         popup.Opened+=(_,_)=>SyncNetworkSpeedTimerV373();
         popup.Closed+=(_,_)=>SyncNetworkSpeedTimerV373();
+        popup.Closed+=(_,_)=>{
+            deckPreview?.Close();
+            DeskSpaceStableHoverV93.CloseAll();
+            DeskSpaceDeckCoordinatorV380.NotifyDeckClosed(host);
+        };
         popup.CustomPopupPlacementCallback=(size,target,offset)=>{
             var widget=new Rect(host.Left,host.Top,
                 host.ActualWidth>0?host.ActualWidth:host.Width,
@@ -314,6 +321,9 @@ internal sealed class DeskSpaceDropShelfV15 : IDisposable
             (proposed,work)=>DeskSpaceMonitorDockV190.ConstrainBeforePaintV298(
                 host,proposed,work));
         DeskSpaceDeckVisibilityV304.Attach(host,popup,panel);
+        DeskSpaceDeckCoordinatorV380.RegisterDeck(
+            host,popup,panel,WakeDeckV380,CloseHoverPopupsV380,
+            ShowFilePreviewFromCoordinatorV380);
         // Folder actions are drawn inside this widget's actual WPF window,
         // before the user releases a dragged folder. Never use a Popup.
         host.PreviewDragEnter+=FolderDragEnter;
@@ -434,6 +444,7 @@ internal sealed class DeskSpaceDropShelfV15 : IDisposable
         if(!visible)
         {
             deckPreview?.Close();
+            DeskSpaceStableHoverV93.CloseAll();
             popup.IsOpen=false;
             runningAppsTimer.Stop();
             SyncNetworkSpeedTimerV373();
@@ -454,6 +465,7 @@ internal sealed class DeskSpaceDropShelfV15 : IDisposable
 
         if(!popup.IsOpen)return;
         popup.HorizontalOffset=(++placementNudge%2==0)?0:0.01;
+        DeskSpaceDeckCoordinatorV380.NotifyDeckMoved(host);
     }
     private void Visible(object sender,DependencyPropertyChangedEventArgs e)
     {
@@ -462,7 +474,8 @@ internal sealed class DeskSpaceDropShelfV15 : IDisposable
         // while Search owns input or while the source widget is hidden.
         bool contents=held.Count+detected.Count+runningApps.Count+
             excelMatchesV122.Count+DeskSpaceExcelClipboardV39.SharedClips.Count>0 ||
-            DeskSpaceMediaV18.ActiveV123?.DeckVisibleV123==true;
+            DeskSpaceMediaV18.ActiveV123?.DeckVisibleV123==true ||
+            DeskSpaceDeckCoordinatorV380.HasUrgentDeckContent(host);
         if((bool)e.NewValue)deckMinimized=false;
         popup.IsOpen=!deckDismissed &&
             DeskSpaceSearchDeckLayoutV225.ShowDeck(
@@ -1215,6 +1228,34 @@ internal sealed class DeskSpaceDropShelfV15 : IDisposable
             return;
         }
         deckPreview?.Close();
+        DeskSpaceStableHoverV93.CloseAll();
+    }
+    private void WakeDeckV380()
+    {
+        if(disposed)return;
+        if(!host.Dispatcher.CheckAccess())
+        {
+            host.Dispatcher.BeginInvoke(new Action(WakeDeckV380));
+            return;
+        }
+        deckDismissed=false;
+        deckMinimized=false;
+        Render();
+    }
+    private void CloseHoverPopupsV380()
+    {
+        deckPreview?.Close();
+        DeskSpaceStableHoverV93.CloseAll();
+    }
+    private bool ShowFilePreviewFromCoordinatorV380(string path)
+    {
+        if(disposed)return false;
+        deckDismissed=false;
+        deckMinimized=false;
+        Render();
+        if(!popup.IsOpen)return false;
+        deckPreview ??= new DeskSpaceDeckPreviewV99(panel);
+        return deckPreview.ShowExplicitFromCoordinator(path);
     }
     // Read-only previews only. Requires an ACTUAL foreground Excel window,
     // a unique saved reference-label signature and at least one safe value.
@@ -1519,6 +1560,7 @@ internal sealed class DeskSpaceDropShelfV15 : IDisposable
         if(!DeskSpaceDeckVisibilityV89.Visible)
         {
             deckPreview?.Close();
+            DeskSpaceStableHoverV93.CloseAll();
             popup.IsOpen=false;
             return;
         }
@@ -1528,7 +1570,8 @@ internal sealed class DeskSpaceDropShelfV15 : IDisposable
         {
             string currentNonApp=NonAppSignature();
             if((held.Count+detected.Count>0 ||
-                recognizedFolderV363.Count>0) &&
+                recognizedFolderV363.Count>0 ||
+                DeskSpaceDeckCoordinatorV380.HasUrgentDeckContent(host)) &&
                !string.Equals(currentNonApp,dismissedNonAppSignature,
                    StringComparison.Ordinal))
                 deckDismissed=false;
@@ -1543,7 +1586,8 @@ internal sealed class DeskSpaceDropShelfV15 : IDisposable
         detected.RemoveAll(x=>!File.Exists(x.StagedPath));
         if(held.Count+detected.Count+runningApps.Count+
             excelMatchesV122.Count==0 && recognizedFolderV363.Count==0 &&
-            DeskSpaceMediaV18.ActiveV123?.DeckVisibleV123!=true && !busy)
+            DeskSpaceMediaV18.ActiveV123?.DeckVisibleV123!=true &&
+            !DeskSpaceDeckCoordinatorV380.HasUrgentDeckContent(host) && !busy)
         {
             popup.IsOpen=false;
             return;
@@ -1562,6 +1606,7 @@ internal sealed class DeskSpaceDropShelfV15 : IDisposable
             dismissedNonAppSignature=NonAppSignature();
             deckDismissed=true;
             deckPreview?.Close();
+            DeskSpaceStableHoverV93.CloseAll();
             popup.IsOpen=false;
         });
         DockPanel.SetDock(close,Dock.Right);
@@ -1580,7 +1625,11 @@ internal sealed class DeskSpaceDropShelfV15 : IDisposable
         var minimise=DeckHeaderButton(deckMinimized?"▢":"−",
             deckMinimized?"Expand deck":"Minimise deck to header",()=>{
                 deckMinimized=!deckMinimized;
-                if(deckMinimized)deckPreview?.Close();
+                if(deckMinimized)
+                {
+                    deckPreview?.Close();
+                    DeskSpaceStableHoverV93.CloseAll();
+                }
                 Render();
                 SyncNetworkSpeedTimerV373();
                 if(!deckMinimized)
@@ -1611,6 +1660,7 @@ internal sealed class DeskSpaceDropShelfV15 : IDisposable
         if(deckMinimized)
         {
             deckPreview?.Close();
+            DeskSpaceStableHoverV93.CloseAll();
             popup.IsOpen=host.IsVisible;
             SyncNetworkSpeedTimerV373();
             return;
@@ -1640,6 +1690,7 @@ internal sealed class DeskSpaceDropShelfV15 : IDisposable
             Child=networkSpeedLabelV372
         });
         DeskSpaceDeskTouchBridgeV378.AddDeckSection(list);
+        DeskSpaceDeckCoordinatorV380.AddPriorityDeckSections(host,list,Render);
         // Running Apps is hover-only; the full Deck is standard view.
         DeskSpaceRunningAppsV88.AddHoverGroupLive(list,runningApps,runningWindows,
             (appsNow,windowsNow)=>{
@@ -1882,6 +1933,7 @@ internal sealed class DeskSpaceDropShelfV15 : IDisposable
                 Child=folderActions
             });
         }
+        DeskSpaceDeckCoordinatorV380.AddInformationDeckSection(host,list,Render);
         var heldGroup=DeskSpaceShelfGroupsV88.Add(list,"Held Files",
             held.Count,heldExpanded,()=>{
                 heldExpanded=!heldExpanded;Render();
@@ -2014,11 +2066,14 @@ internal sealed class DeskSpaceDropShelfV15 : IDisposable
         // previously stuck at the OLD collapsed viewport height.
         DeskSpaceMonitorDockV190.RequestReflowV314(panel,openingV314);
         SyncNetworkSpeedTimerV373();
+        DeskSpaceDeckCoordinatorV380.NotifyDeckMoved(host);
     }
     public void Dispose()
     {
         if(disposed)return;
         disposed=true;
+        DeskSpaceDeckCoordinatorV380.UnregisterDeck(host);
+        DeskSpaceStableHoverV93.CloseAll();
         Views.Remove(this);
         if(Views.Count==0)
         {

@@ -2220,9 +2220,7 @@ public sealed class WidgetShellWindow : Window
     {
         if (detail?.IsVisible==true) {detail.Close();detail=null;if(!show)return;}
         detail = new WidgetDetailsWindow(prefs.CenterMode,()=>ReadWorkspace());
-        var a=SystemParameters.WorkArea;
-        detail.Left = Math.Clamp(Left+Width+12,a.Left,Math.Max(a.Left,a.Right-detail.Width));
-        detail.Top = Math.Clamp(Top,a.Top,Math.Max(a.Top,a.Bottom-detail.Height));
+        DeskSpaceDeckCoordinatorV380.AttachWindowToDeck(detail, this, followDeck: true, applyTheme: true);
         detail.Show();
     }
     private void OpenSearch() {OpenInWidget("Search");}

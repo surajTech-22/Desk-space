@@ -30,7 +30,47 @@ internal static class DeskSpaceStableHoverV93
         Math.Abs(currentY-originalY)<=12;
 
     private static Popup? activeIconPopup;
-    internal static bool IsHoverActive=>activeIconPopup?.IsOpen==true;
+    private static readonly HashSet<Action> OpenClosersV380=new();
+    internal static bool IsHoverActive=>activeIconPopup?.IsOpen==true || OpenClosersV380.Count>0;
+
+    internal static void CloseAll()
+    {
+        foreach(var close in OpenClosersV380.ToArray())
+        {
+            try{close();}
+            catch{}
+        }
+        activeIconPopup=null;
+    }
+
+    private static ControlTemplate RoundedButtonTemplateV380(DeskSpaceDesignV283.Palette pal,double radius)
+    {
+        var border=new FrameworkElementFactory(typeof(Border)){Name="Chrome"};
+        border.SetValue(Border.CornerRadiusProperty,new CornerRadius(radius));
+        border.SetBinding(Border.BackgroundProperty,new System.Windows.Data.Binding(nameof(Control.Background))
+            {RelativeSource=new System.Windows.Data.RelativeSource(System.Windows.Data.RelativeSourceMode.TemplatedParent)});
+        border.SetBinding(Border.BorderBrushProperty,new System.Windows.Data.Binding(nameof(Control.BorderBrush))
+            {RelativeSource=new System.Windows.Data.RelativeSource(System.Windows.Data.RelativeSourceMode.TemplatedParent)});
+        border.SetBinding(Border.BorderThicknessProperty,new System.Windows.Data.Binding(nameof(Control.BorderThickness))
+            {RelativeSource=new System.Windows.Data.RelativeSource(System.Windows.Data.RelativeSourceMode.TemplatedParent)});
+        border.SetBinding(Border.PaddingProperty,new System.Windows.Data.Binding(nameof(Control.Padding))
+            {RelativeSource=new System.Windows.Data.RelativeSource(System.Windows.Data.RelativeSourceMode.TemplatedParent)});
+        var presenter=new FrameworkElementFactory(typeof(ContentPresenter));
+        presenter.SetBinding(ContentPresenter.HorizontalAlignmentProperty,new System.Windows.Data.Binding(nameof(Control.HorizontalContentAlignment))
+            {RelativeSource=new System.Windows.Data.RelativeSource(System.Windows.Data.RelativeSourceMode.TemplatedParent)});
+        presenter.SetBinding(ContentPresenter.VerticalAlignmentProperty,new System.Windows.Data.Binding(nameof(Control.VerticalContentAlignment))
+            {RelativeSource=new System.Windows.Data.RelativeSource(System.Windows.Data.RelativeSourceMode.TemplatedParent)});
+        border.AppendChild(presenter);
+        var template=new ControlTemplate(typeof(Button)){VisualTree=border};
+        var hover=new Trigger{Property=UIElement.IsMouseOverProperty,Value=true};
+        hover.Setters.Add(new Setter(Border.BackgroundProperty,DeskSpaceDesignV283.Solid(pal.Hover),"Chrome"));
+        hover.Setters.Add(new Setter(Border.BorderBrushProperty,DeskSpaceDesignV283.Solid(pal.Accent),"Chrome"));
+        template.Triggers.Add(hover);
+        var focused=new Trigger{Property=UIElement.IsKeyboardFocusedProperty,Value=true};
+        focused.Setters.Add(new Setter(Border.BorderBrushProperty,DeskSpaceDesignV283.Solid(pal.Accent),"Chrome"));
+        template.Triggers.Add(focused);
+        return template;
+    }
 
     // Pure filter shared by the UI timer and Windows smoke tests.
     // Do not remove windows merely because WM_CLOSE was requested:
@@ -366,16 +406,20 @@ internal static class DeskSpaceStableHoverV93
     internal static Button MakeStateButtonV279(
         DeskSpaceRunningAppsV88.Entry window,bool minimize)
     {
+        var pal=DeskSpaceDesignV283.Current;
         var button=new Button{
             Content=minimize?"−":"□",
-            Width=21,MinWidth=21,Height=23,MinHeight=23,
+            Width=22,MinWidth=22,Height=23,MinHeight=23,
             FontSize=12,
-            Foreground=Brushes.LightSteelBlue,
-            Background=new SolidColorBrush(Color.FromRgb(45,61,94)),
-            BorderThickness=new Thickness(0),
+            Foreground=DeskSpaceDesignV283.Solid(pal.Muted),
+            Background=DeskSpaceDesignV283.Solid(pal.Navigation),
+            BorderBrush=DeskSpaceDesignV283.Solid(pal.Border),
+            BorderThickness=new Thickness(1),
+            Template=RoundedButtonTemplateV380(pal,6),
             Padding=new Thickness(0),
             VerticalAlignment=VerticalAlignment.Center,
-            Margin=new Thickness(1,1,1,1),
+            Margin=new Thickness(2,1,1,1),
+            Cursor=Cursors.Hand,
             ToolTip=minimize?"Minimize this window":"Restore this window"
         };
         System.Windows.Automation.AutomationProperties.SetName(button,
@@ -392,16 +436,19 @@ internal static class DeskSpaceStableHoverV93
 
     internal static Button MakeCloseButton(DeskSpaceRunningAppsV88.Entry window)
     {
+        var pal=DeskSpaceDesignV283.Current;
         var button=new Button{
             Content="×",
             Width=22,MinWidth=22,Height=23,MinHeight=23,
             FontSize=14,FontWeight=FontWeights.Medium,
-            Foreground=Brushes.LightSteelBlue,
-            Background=new SolidColorBrush(Color.FromRgb(45,61,94)),
+            Foreground=DeskSpaceDesignV283.Solid(pal.Muted),
+            Background=DeskSpaceDesignV283.Solid(pal.Navigation),
             BorderThickness=new Thickness(0),
+            Template=RoundedButtonTemplateV380(pal,6),
             Padding=new Thickness(0),
             VerticalAlignment=VerticalAlignment.Center,
-            Margin=new Thickness(1,1,2,1),
+            Margin=new Thickness(2,1,2,1),
+            Cursor=Cursors.Hand,
             ToolTip="Close this window normally (unsaved work may prompt)"
         };
         button.Click+=(_,e)=>{
@@ -436,24 +483,28 @@ internal static class DeskSpaceStableHoverV93
             IReadOnlyList<DeskSpaceRunningAppsV88.Entry>>? onLiveChanged=null,
         Action? onHoverClosed=null)
     {
+        var pal=DeskSpaceDesignV283.Current;
         var heading=new Border{
-            Background=new SolidColorBrush(Color.FromRgb(39,53,83)),
-            Padding=new Thickness(7,5,6,5),Margin=new Thickness(1,2,1,2),
-            CornerRadius=new CornerRadius(4),Cursor=Cursors.Hand
+            Background=DeskSpaceDesignV283.Solid(pal.Surface),
+            BorderBrush=DeskSpaceDesignV283.Solid(pal.Border),
+            BorderThickness=new Thickness(1),
+            Padding=new Thickness(9,6,8,6),Margin=new Thickness(1,3,1,3),
+            CornerRadius=new CornerRadius(8),Cursor=Cursors.Hand
         };
         heading.Child=new TextBlock{
             Text="▸  Running Apps · "+apps.Count,FontSize=11,
-            Foreground=Brushes.White,FontWeight=FontWeights.SemiBold
+            Foreground=DeskSpaceDesignV283.Solid(pal.Text),
+            FontWeight=FontWeights.SemiBold
         };
         // No running apps means no category header; other shelf groups stay.
         if(apps.Count==0)return heading;
         // Explicit THREE-column coordinates, never a wrapping row.
         // The final single-window app belongs in the middle of row two,
         // not the left side as it was in the old WrapPanel.
-        var iconRow=new Grid{Margin=new Thickness(3),Width=234};
+        var iconRow=new Grid{Margin=new Thickness(2),Width=246};
         for(int col=0;col<3;col++)
             iconRow.ColumnDefinitions.Add(new ColumnDefinition{
-                Width=new GridLength(78)});
+                Width=new GridLength(82)});
         var appTiles=new Dictionary<string,FrameworkElement>(
             StringComparer.OrdinalIgnoreCase);
         var appBadges=new Dictionary<string,TextBlock>(
@@ -482,16 +533,21 @@ internal static class DeskSpaceStableHoverV93
                 }
         }
         int liveCount=windows.Count;
+        Action? hideDelegate=null;
+        var cardShadow=pal.HighContrast?null:new System.Windows.Media.Effects.DropShadowEffect{
+            Color=Color.FromRgb(3,9,27),
+            BlurRadius=16,ShadowDepth=4,Opacity=.28};
         var iconCard=new Border{
-            Background=DeskSpaceDesignV283.Gradient(
-                DeskSpaceDesignV283.Current.Raised,
-                DeskSpaceDesignV283.Current.Navigation),
-            BorderBrush=DeskSpaceDesignV283.Solid(
-                DeskSpaceDesignV283.Current.Border),
-            BorderThickness=new Thickness(1),CornerRadius=new CornerRadius(14),
-            Padding=new Thickness(5),
+            Background=pal.HighContrast
+                ?DeskSpaceDesignV283.Solid(pal.Surface)
+                :DeskSpaceDesignV283.Gradient(pal.Raised,pal.Navigation,125),
+            BorderBrush=DeskSpaceDesignV283.Solid(pal.Border),
+            BorderThickness=new Thickness(pal.HighContrast?2:1),
+            CornerRadius=new CornerRadius(14),
+            Padding=new Thickness(7),
+            Effect=cardShadow,
             Child=new ScrollViewer{
-                MaxHeight=230,MaxWidth=250,
+                MaxHeight=248,MaxWidth=264,
                 HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled,
                 VerticalScrollBarVisibility=ScrollBarVisibility.Auto,
                 Content=iconRow
@@ -518,15 +574,16 @@ internal static class DeskSpaceStableHoverV93
         // Content width is constrained to actual free monitor space on hover.
         var windowItems=new StackPanel{MinWidth=0,MaxWidth=268};
         var windowCard=new Border{
-            Background=DeskSpaceDesignV283.Gradient(
-                DeskSpaceDesignV283.Current.Raised,
-                DeskSpaceDesignV283.Current.Navigation),
-            BorderBrush=DeskSpaceDesignV283.Solid(
-                DeskSpaceDesignV283.Current.Border),
-            BorderThickness=new Thickness(1),CornerRadius=new CornerRadius(14),
-            Padding=new Thickness(5),
+            Background=pal.HighContrast
+                ?DeskSpaceDesignV283.Solid(pal.Surface)
+                :DeskSpaceDesignV283.Gradient(pal.Raised,pal.Navigation,125),
+            BorderBrush=DeskSpaceDesignV283.Solid(pal.Border),
+            BorderThickness=new Thickness(pal.HighContrast?2:1),
+            CornerRadius=new CornerRadius(14),
+            Padding=new Thickness(7),
+            Effect=cardShadow,
             Child=new ScrollViewer{
-                MaxHeight=292,MaxWidth=280,
+                MaxHeight=292,MaxWidth=284,
                 HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled,
                 VerticalScrollBarVisibility=ScrollBarVisibility.Auto,
                 Content=windowItems
@@ -679,16 +736,20 @@ internal static class DeskSpaceStableHoverV93
             windowPopup.VerticalOffset=0;
             windowItems.Children.Add(new TextBlock{
                 Text=pendingName+" · "+pendingWindows.Length+" windows",
-                FontSize=11,Foreground=Brushes.LightSteelBlue,
-                FontWeight=FontWeights.Medium,
-                Margin=new Thickness(6,3,6,6)
+                FontSize=11,Foreground=DeskSpaceDesignV283.Solid(pal.Muted),
+                FontWeight=FontWeights.SemiBold,
+                Margin=new Thickness(6,2,6,6)
             });
+            windowItems.Children.Add(new Border{
+                Height=1,
+                Background=DeskSpaceDesignV283.Solid(pal.Border),
+                Margin=new Thickness(4,0,4,4)
+            });
+            var rowTemplate=RoundedButtonTemplateV380(pal,7);
             foreach(var window in pendingWindows)
             {
                 var selected=window;
                 var row=new DockPanel{LastChildFill=true,
-                    Tag=selected.Handle,
-                    Background=new SolidColorBrush(Color.FromRgb(45,61,94)),
                     Margin=new Thickness(2,1,2,1)};
                 var close=MakeCloseButton(selected);
                 close.Click+=(_,_)=>appPreview.Close();
@@ -705,12 +766,14 @@ internal static class DeskSpaceStableHoverV93
                 row.Children.Add(windowActions);
                 var choice=new Button{
                     Content=DeskSpaceRunningAppsV88.DisplayTitleV282(selected),FontSize=11,
-                    Foreground=Brushes.White,
+                    Foreground=DeskSpaceDesignV283.Solid(pal.Text),
                     Background=Brushes.Transparent,
                     BorderThickness=new Thickness(0),
+                    Template=rowTemplate,
                     HorizontalContentAlignment=HorizontalAlignment.Left,
                     Padding=new Thickness(7,5,7,5),
-                    MaxWidth=229
+                    Cursor=Cursors.Hand,
+                    MaxWidth=218
                 };
                 choice.Click+=(_,_)=>{
                     Hide();
@@ -718,7 +781,24 @@ internal static class DeskSpaceStableHoverV93
                 };
                 row.Children.Add(choice);
                 appPreview.Bind(choice,windowCard,()=>selected);
-                windowItems.Children.Add(row);
+                var rowCard=new Border{
+                    Tag=selected.Handle,
+                    CornerRadius=new CornerRadius(8),
+                    Background=DeskSpaceDesignV283.Solid(pal.Surface),
+                    BorderBrush=DeskSpaceDesignV283.Solid(pal.Border),
+                    BorderThickness=new Thickness(1),
+                    Margin=new Thickness(1,2,1,2),
+                    Child=row
+                };
+                rowCard.MouseEnter+=(_,_)=>{
+                    rowCard.Background=DeskSpaceDesignV283.Solid(pal.Hover);
+                    rowCard.BorderBrush=DeskSpaceDesignV283.Solid(pal.Accent);
+                };
+                rowCard.MouseLeave+=(_,_)=>{
+                    rowCard.Background=DeskSpaceDesignV283.Solid(pal.Surface);
+                    rowCard.BorderBrush=DeskSpaceDesignV283.Solid(pal.Border);
+                };
+                windowItems.Children.Add(rowCard);
             }
             windowPopup.IsOpen=true;
         }
@@ -734,10 +814,14 @@ internal static class DeskSpaceStableHoverV93
             appPreview.Close();
             windowPopup.IsOpen=false;
             iconPopup.IsOpen=false;
+            heading.Background=DeskSpaceDesignV283.Solid(pal.Surface);
+            heading.BorderBrush=DeskSpaceDesignV283.Solid(pal.Border);
+            if(hideDelegate!=null)OpenClosersV380.Remove(hideDelegate);
             if(ReferenceEquals(activeIconPopup,iconPopup))
                 activeIconPopup=null;
             if(wasOpen)onHoverClosed?.Invoke();
         }
+        hideDelegate=Hide;
 
         // Reconcile only real HWNDs: a posted WM_CLOSE is not proof that
         // an application has closed. This is deliberately lightweight
@@ -764,7 +848,7 @@ internal static class DeskSpaceStableHoverV93
                     badge.Text=matches.Count>1?
                         matches.Count+" windows":"";
             }
-            foreach(var row in windowItems.Children.OfType<DockPanel>().
+            foreach(var row in windowItems.Children.OfType<FrameworkElement>().
                 Where(x=>x.Tag is IntPtr hwnd &&
                     !live.Any(w=>w.Handle==hwnd)).ToArray())
                 windowItems.Children.Remove(row);
@@ -806,12 +890,21 @@ internal static class DeskSpaceStableHoverV93
         void KeepOpen()=>closeDelay.Stop();
         void CloseLater(){closeDelay.Stop();closeDelay.Start();}
         heading.MouseEnter+=(_,_)=>{
+            foreach(var other in OpenClosersV380.ToArray())
+                if(!ReferenceEquals(other,hideDelegate))try{other();}catch{}
             KeepOpen();
+            bool openRight=DeskSpaceDeckCoordinatorV380.ComputeSideForDeckElement(
+                heading,272,gapDip:6);
+            iconPopup.Placement=openRight?PlacementMode.Right:PlacementMode.Left;
+            iconPopup.HorizontalOffset=openRight?6:-6;
+            OrderIconTiles(openRight,windows);
+            heading.Background=DeskSpaceDesignV283.Solid(pal.Hover);
+            heading.BorderBrush=DeskSpaceDesignV283.Solid(pal.Accent);
             iconPopup.IsOpen=true;
             activeIconPopup=iconPopup;
+            if(hideDelegate!=null)OpenClosersV380.Add(hideDelegate);
             Reconcile();
-            // WPF decides whether the parent grid opens left or right.
-            // Reorder after that decision; grouped tiles stay on its outer edge.
+            // Verify after WPF native placement in case monitor edges flipped the card.
             iconCard.Dispatcher.BeginInvoke(new Action(()=>
                 OrderIconTiles(PreferOutwardRight(),windows)),
                 System.Windows.Threading.DispatcherPriority.Loaded);
@@ -823,44 +916,57 @@ internal static class DeskSpaceStableHoverV93
         windowCard.MouseEnter+=(_,_)=>{StopIntent();KeepOpen();};
         windowCard.MouseLeave+=(_,_)=>CloseLater();
 
-        // Width corresponds to exactly three 78-DIP tiles per row.
-        iconRow.Width=234;
+        // Width corresponds to exactly three 82-DIP rounded tiles per row.
+        iconRow.Width=246;
+        var tileTemplate=RoundedButtonTemplateV380(pal,10);
         foreach(var app in apps)
         {
             var matches=DeskSpaceRunningAppsV88.WindowsFor(app,windows).ToArray();
             if(matches.Length==0)matches=new[]{app};
-            var picture=new StackPanel{Width=68};
+            var picture=new StackPanel{Width=66};
             var source=DeskSpaceApplicationIconsV65.Get(app.Path);
             if(source!=null)picture.Children.Add(new Image{
-                Source=source,Width=22,Height=22,
-                Margin=new Thickness(0,0,0,2),
+                Source=source,Width=24,Height=24,
+                Margin=new Thickness(0,0,0,3),
                 HorizontalAlignment=HorizontalAlignment.Center
             });
             else picture.Children.Add(new TextBlock{
-                Text="▣",FontSize=18,Foreground=Brushes.LightSteelBlue,
+                Text="▣",FontSize=18,Foreground=DeskSpaceDesignV283.Solid(pal.Muted),
                 TextAlignment=TextAlignment.Center
             });
             picture.Children.Add(new TextBlock{
-                Text=app.Name,FontSize=10,Foreground=Brushes.White,
+                Text=app.Name,FontSize=10,Foreground=DeskSpaceDesignV283.Solid(pal.Text),
+                FontWeight=FontWeights.Medium,
                 TextAlignment=TextAlignment.Center,
                 TextTrimming=TextTrimming.CharacterEllipsis
             });
             if(matches.Length>1)
             {
                 var badge=new TextBlock{
-                    Text=matches.Length+" windows",FontSize=9,
-                    Foreground=Brushes.LightSteelBlue,
+                    Text=matches.Length+" windows",FontSize=8.5,
+                    FontWeight=FontWeights.SemiBold,
+                    Foreground=DeskSpaceDesignV283.Solid(DeskSpaceDesignV283.AccentText(pal)),
                     TextAlignment=TextAlignment.Center
                 };
-                picture.Children.Add(badge);
+                picture.Children.Add(new Border{
+                    Background=DeskSpaceDesignV283.Solid(pal.AccentSoft),
+                    CornerRadius=new CornerRadius(6),
+                    Padding=new Thickness(5,1,5,1),
+                    Margin=new Thickness(0,3,0,0),
+                    HorizontalAlignment=HorizontalAlignment.Center,
+                    Child=badge
+                });
                 appBadges[app.Name]=badge;
             }
             var appButton=new Button{
-                Content=picture,Width=76,MinHeight=49,
-                Margin=new Thickness(1),Padding=new Thickness(2),
-                Foreground=Brushes.White,
-                Background=new SolidColorBrush(Color.FromRgb(45,61,94)),
-                BorderThickness=new Thickness(0)
+                Content=picture,Width=76,MinHeight=56,
+                Margin=new Thickness(3),Padding=new Thickness(3,5,3,5),
+                Foreground=DeskSpaceDesignV283.Solid(pal.Text),
+                Background=DeskSpaceDesignV283.Solid(pal.Surface),
+                BorderBrush=DeskSpaceDesignV283.Solid(pal.Border),
+                BorderThickness=new Thickness(1),
+                Template=tileTemplate,
+                Cursor=Cursors.Hand
             };
             var choices=matches;
             // Single-window apps have a direct thumbnail. For a grouped
@@ -914,7 +1020,7 @@ internal static class DeskSpaceStableHoverV93
             {
                 // A one-window app can be closed directly from its icon.
                 // Multi-window apps expose separate X controls per window.
-                var tile=new Grid{Width=78};
+                var tile=new Grid{Width=82};
                 tile.Children.Add(appButton);
                 var close=MakeCloseButton(choices[0]);
                 close.Click+=(_,_)=>appPreview.Close();
@@ -924,7 +1030,7 @@ internal static class DeskSpaceStableHoverV93
                 close.FontSize=12;
                 close.HorizontalAlignment=HorizontalAlignment.Right;
                 close.VerticalAlignment=VerticalAlignment.Top;
-                close.Margin=new Thickness(0,0,3,0);
+                close.Margin=new Thickness(0,3,4,0);
                 tile.Children.Add(close);
                 iconRow.Children.Add(tile);
                 appTiles[app.Name]=tile;

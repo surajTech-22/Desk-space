@@ -5871,10 +5871,16 @@ internal static class DeskSpacePinnedAppFilesV380
             int desiredX = work.Left + (work.Width - popupRect.Width) / 2;
             int desiredY = work.Top + (work.Height - popupRect.Height) / 2;
 
-            if (ownerHwnd != IntPtr.Zero && owner != null && owner.IsVisible &&
-                owner.WindowState != WindowState.Minimized &&
-                GetWindowRect(ownerHwnd, out NativeRect ownerRect) &&
-                ownerRect.Width > 0 && ownerRect.Height > 0)
+            if (DeskSpaceDeckCoordinatorV380.TryGetDeckPlacementForWindowPx(
+                    owner, popupRect.Width, popupRect.Height, out int deckX, out int deckY))
+            {
+                desiredX = deckX;
+                desiredY = deckY;
+            }
+            else if (ownerHwnd != IntPtr.Zero && owner != null && owner.IsVisible &&
+                     owner.WindowState != WindowState.Minimized &&
+                     GetWindowRect(ownerHwnd, out NativeRect ownerRect) &&
+                     ownerRect.Width > 0 && ownerRect.Height > 0)
             {
                 desiredX = ownerRect.Left + (ownerRect.Width - popupRect.Width) / 2;
                 desiredY = ownerRect.Top + (ownerRect.Height - popupRect.Height) / 2;

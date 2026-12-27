@@ -309,6 +309,12 @@ internal sealed class DeskSpaceExcelWheelV42 : IDisposable
         };
         owner.LocationChanged+=OnOwnerMoved;
         owner.SizeChanged+=OnOwnerResized;
+        DeskSpaceDeckCoordinatorV380.SubscribeDeckMoved(owner,OnDeckMovedV380);
+    }
+    private void OnDeckMovedV380()
+    {
+        if(!disposed && shelf.IsOpen)
+            Position();
     }
     private static Button SmallButton(string label,Action action)
     {
@@ -613,18 +619,31 @@ internal sealed class DeskSpaceExcelWheelV42 : IDisposable
         canvas.LayoutTransform=new ScaleTransform(scale,scale);
         var p=DeskSpaceSubArcGeometryV48.PopupOffset(owner,rootBounds);
         arc.HorizontalOffset=p.X;arc.VerticalOffset=p.Y;
-        // Identical reference behavior to Information: shelf BELOW the
-        // whole circle, NOT between branch levels or on top of the wheel.
-        Rect screen=SystemParameters.WorkArea;
+        // Identical reference behavior to Information: shelf BESIDE the
+        // active Deck when open, or safely below/above circle otherwise.
+        Rect screen=DeskSpaceDeckCoordinatorV380.GetActiveMonitorWorkAreaDip(owner);
         double panelWidth=shelfBorder.Width;
-        double left=(w-panelWidth)/2;
-        if(owner.Left+left<screen.Left+8)
-            left+=screen.Left+8-(owner.Left+left);
-        if(owner.Left+left+panelWidth>screen.Right-8)
-            left-=owner.Left+left+panelWidth-(screen.Right-8);
-        double bottom=owner.Top+h+5+shelfBorder.MaxHeight;
-        double top=bottom>screen.Bottom-8?
-            -shelfBorder.MaxHeight-6:h+5;
+        double estHeight=shelfBorder.ActualHeight>1
+            ?shelfBorder.ActualHeight
+            :Math.Min(shelfBorder.MaxHeight,210);
+        double left,top;
+        if(DeskSpaceDeckCoordinatorV380.TryComputeSideOfDeckOffset(
+            owner,panelWidth,estHeight,out double deckDx,out double deckDy))
+        {
+            left=deckDx;
+            top=deckDy;
+        }
+        else
+        {
+            left=(w-panelWidth)/2;
+            if(owner.Left+left<screen.Left+8)
+                left+=screen.Left+8-(owner.Left+left);
+            if(owner.Left+left+panelWidth>screen.Right-8)
+                left-=owner.Left+left+panelWidth-(screen.Right-8);
+            double bottom=owner.Top+h+5+shelfBorder.MaxHeight;
+            top=bottom>screen.Bottom-8?
+                -shelfBorder.MaxHeight-6:h+5;
+        }
         shelf.HorizontalOffset=left+(++tick%2)*.001;
         shelf.VerticalOffset=top+(tick%2)*.001;
         foreach(var ring in childRings)PositionRing(ring);
@@ -656,6 +675,7 @@ internal sealed class DeskSpaceExcelWheelV42 : IDisposable
             suppressNextUp=false;
             Render();
             Position();
+            DeskSpaceDeckCoordinatorV380.NotifySubDonutOpened(owner);
             arc.IsOpen=true;
             if(!rootBounds.IsEmpty)
             {
@@ -1219,6 +1239,7 @@ internal sealed class DeskSpaceExcelWheelV42 : IDisposable
         middleScroll.Dispose();
         owner.LocationChanged-=OnOwnerMoved;
         owner.SizeChanged-=OnOwnerResized;
+        DeskSpaceDeckCoordinatorV380.UnsubscribeDeckMoved(owner,OnDeckMovedV380);
         CloseFrom(1);
         calloutPill.Dispose();
         arc.IsOpen=false;shelf.IsOpen=false;

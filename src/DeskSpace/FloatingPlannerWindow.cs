@@ -17,7 +17,7 @@ public sealed class FloatingPlannerWindow : Window
         Height = mode == "clock" ? 180 : 410;
         Title = "DeskSpace — " + mode;
         Background = new SolidColorBrush(Color.FromRgb(245, 249, 255));
-        WindowStartupLocation = WindowStartupLocation.CenterOwner;
+        DeskSpaceDeckCoordinatorV380.AttachWindowToDeck(this, null, followDeck: false, applyTheme: true);
         Topmost = true;
         var root = new DockPanel { Margin = new Thickness(12) };
         var pin = new CheckBox { Content = "Always on top", IsChecked = true, Margin = new Thickness(0, 0, 0, 10) };

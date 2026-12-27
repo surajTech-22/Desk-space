@@ -64,6 +64,7 @@ public partial class MainWindow
             ShowInTaskbar=false,
             Content=new ScrollViewer{Content=content,
                 VerticalScrollBarVisibility=ScrollBarVisibility.Auto}};
+        DeskSpaceDeckCoordinatorV380.AttachWindowToDeck(popup,this,followDeck:false,applyTheme:true);
         quickNoteWindowV270=popup;
         popup.Closed+=(_,_)=>quickNoteWindowV270=null;
         cancel.Click+=(_,_)=>popup.Close();
