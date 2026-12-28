@@ -312,7 +312,7 @@ internal sealed class DeskSpaceDeckPreviewV99 : IDisposable
 
     private static FrameworkElement CreateExcelPreview(DeskSpaceExcelTemplateV16 clip)
     {
-        var pal = DeskSpaceDesignV283.Current;
+        var pal = DeskSpaceDeckCoordinatorV380.DeckPalette();
         var root = new StackPanel { Margin = new Thickness(12) };
         string sheetLabel = string.IsNullOrWhiteSpace(clip.SourceSheet) ? "Excel clipboard" : clip.SourceSheet;
         string headerTitle = string.IsNullOrWhiteSpace(clip.SourceAddress) ? sheetLabel : sheetLabel + " · " + clip.SourceAddress;
@@ -511,7 +511,7 @@ internal sealed class DeskSpaceDeckPreviewV99 : IDisposable
 
     private static FrameworkElement CreateFolderPreview(string path)
     {
-        var pal = DeskSpaceDesignV283.Current;
+        var pal = DeskSpaceDeckCoordinatorV380.DeckPalette();
         var content = new StackPanel { Margin = new Thickness(12) };
         content.Children.Add(new TextBlock
         {

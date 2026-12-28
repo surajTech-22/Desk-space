@@ -134,6 +134,30 @@ internal static class DeskSpaceDeckCoordinatorV380
     private static DispatcherTimer? _pinnedTimer;
 
     // -------------------------------------------------------------------------
+    // Deck Dark Translucent Theme Palette (matches translucent navy Deck shelf)
+    // -------------------------------------------------------------------------
+
+    internal static DeskSpaceDesignV283.Palette DeckPalette()
+    {
+        var cur = DeskSpaceDesignV283.Current;
+        if (cur.HighContrast) return cur;
+        var accent = cur.Accent;
+        return new DeskSpaceDesignV283.Palette(
+            Dark: true,
+            HighContrast: false,
+            Canvas: Color.FromRgb(15, 22, 40),
+            Surface: Color.FromArgb(185, 38, 53, 83),
+            Raised: Color.FromRgb(30, 42, 69),
+            Navigation: Color.FromRgb(22, 31, 52),
+            Border: Color.FromArgb(145, 76, 98, 142),
+            Text: Color.FromRgb(241, 245, 249),
+            Muted: Color.FromRgb(165, 184, 214),
+            Accent: accent,
+            AccentSoft: DeskSpaceAppearanceV148.Mix(accent, Color.FromRgb(30, 42, 69), .72),
+            Hover: Color.FromArgb(225, 48, 67, 106));
+    }
+
+    // -------------------------------------------------------------------------
     // Pure Multi-Monitor Geometry Helpers (testable without UI handles)
     // -------------------------------------------------------------------------
 
@@ -861,7 +885,7 @@ internal static class DeskSpaceDeckCoordinatorV380
     internal static void AddPriorityDeckSections(Window host, StackPanel list, Action requestRender)
     {
         if (host == null || list == null) return;
-        var p = DeskSpaceDesignV283.Current;
+        var p = DeckPalette();
 
         string relChannel, relTag;
         bool showRelease;
@@ -1243,7 +1267,7 @@ internal static class DeskSpaceDeckCoordinatorV380
         if (!expanded)
             return;
 
-        var p = DeskSpaceDesignV283.Current;
+        var p = DeckPalette();
         var quickBar = new WrapPanel { Margin = new Thickness(1, 2, 1, 4) };
 
         var appInfoBtn = new Button

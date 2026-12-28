@@ -3668,7 +3668,21 @@ internal static class Program
         var appsType = asm.GetType("DeskSpace.DeskSpaceRunningAppsV88", true)!;
         var entryType = appsType.GetNestedType("Entry", BindingFlags.Public | BindingFlags.NonPublic)!;
 
-        // 1. ChooseSideOfDeck monitor-edge & negative secondary-monitor placement
+        // 1. DeckPalette dark translucent theme + ChooseSideOfDeck monitor-edge placement
+        var deckPal = InvokeStatic(coordType, "DeckPalette")!;
+        if (!SystemParameters.HighContrast)
+        {
+            Check(GetProp<bool>(deckPal, "Dark"),
+                "DeckPalette() must return Dark == true so Deck controls match the dark translucent Deck.");
+            var deckSurf = GetProp<Color>(deckPal, "Surface");
+            var deckText = GetProp<Color>(deckPal, "Text");
+            Check(deckSurf.R < 90 && deckSurf.G < 110 && deckSurf.B < 140,
+                $"DeckPalette Surface ({deckSurf}) must remain dark navy, not white.");
+            Check((deckText.R + deckText.G + deckText.B) / 3.0 > 180,
+                $"DeckPalette Text ({deckText}) must remain light on the dark Deck.");
+        }
+
+        // 1b. ChooseSideOfDeck monitor-edge & negative secondary-monitor placement
         var rightPref = InvokeStatic(coordType, "ChooseSideOfDeck",
             200d, 440d, 100d, 380d, 0d, 1920d, 0d, 1040d, 320d, 220d, 8d)!;
         Check(GetProp<bool>(rightPref, "OpenRight"), "ChooseSideOfDeck should prefer right when space fits.");
@@ -3788,6 +3802,15 @@ internal static class Program
 
             var heading = (Border)InvokeStatic(hoverType, "Add", hoverRoot, entryList, entryList, null, null)!;
             Check(heading.Child is TextBlock, "#2 Running Apps heading must preserve TextBlock child (R93 invariant).");
+            if (!SystemParameters.HighContrast)
+            {
+                Check(heading.Background is SolidColorBrush hBg &&
+                      hBg.Color.R < 90 && hBg.Color.G < 110 && hBg.Color.B < 140,
+                    "#2 Running Apps heading background must remain dark translucent navy on Deck, not white.");
+                Check(heading.Child is TextBlock hTb && hTb.Foreground is SolidColorBrush hFg &&
+                      (hFg.Color.R + hFg.Color.G + hFg.Color.B) / 3.0 > 180,
+                    "#2 Running Apps heading text must remain light/readable on dark Deck.");
+            }
             Check(heading.Tag is System.Windows.Controls.Primitives.Popup iconPopup &&
                   ReferenceEquals(iconPopup.PlacementTarget, heading),
                 "#2 Running Apps heading.Tag must remain iconPopup placed on heading.");
@@ -3836,6 +3859,12 @@ internal static class Program
             "R308 invariant broken: DeckHeaderButton( count must remain exactly 4.");
         Check(dropSrc.Contains("DeskSpaceDeckCoordinatorV380.RegisterDeck"),
             "DeskSpaceDropShelfV15 must register the Deck with DeskSpaceDeckCoordinatorV380.");
+        Check(!dropSrc.Contains("DeskSpaceDeckCoordinatorV380.AddInformationDeckSection("),
+            "DeskSpaceDropShelfV15 must not render Information permanently in the Deck.");
+        string infoSrc = File.ReadAllText(ResolveSource("DeskSpaceInformationV36.cs"));
+        Check(infoSrc.Contains("DeskSpaceDeckCoordinatorV380.TryComputeSideOfDeckOffset") &&
+              infoSrc.Contains("DeskSpaceDeckCoordinatorV380.RegisterInformationHost"),
+            "DeskSpaceInformationV36 must stay connected to the Deck when opened.");
         if (dropPath.Contains("DeskSpace_Windows_R1", StringComparison.OrdinalIgnoreCase))
         {
             Check(!dropSrc.Contains("\"Excel paste\""),

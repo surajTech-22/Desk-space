@@ -21,7 +21,7 @@ internal static class DeskSpaceReleaseNoticeV137
             return;
         try
         {
-            var p=DeskSpaceDesignV283.Current;
+            var p=DeskSpaceDeckCoordinatorV380.DeckPalette();
             var area=DeskSpaceDeckCoordinatorV380.GetActiveMonitorWorkAreaDip();
             var window=new Window {
                 Width=350,Height=98,

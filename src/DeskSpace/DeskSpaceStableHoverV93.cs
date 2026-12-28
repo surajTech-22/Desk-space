@@ -406,7 +406,7 @@ internal static class DeskSpaceStableHoverV93
     internal static Button MakeStateButtonV279(
         DeskSpaceRunningAppsV88.Entry window,bool minimize)
     {
-        var pal=DeskSpaceDesignV283.Current;
+        var pal=DeskSpaceDeckCoordinatorV380.DeckPalette();
         var button=new Button{
             Content=minimize?"−":"□",
             Width=22,MinWidth=22,Height=23,MinHeight=23,
@@ -436,7 +436,7 @@ internal static class DeskSpaceStableHoverV93
 
     internal static Button MakeCloseButton(DeskSpaceRunningAppsV88.Entry window)
     {
-        var pal=DeskSpaceDesignV283.Current;
+        var pal=DeskSpaceDeckCoordinatorV380.DeckPalette();
         var button=new Button{
             Content="×",
             Width=22,MinWidth=22,Height=23,MinHeight=23,
@@ -483,7 +483,7 @@ internal static class DeskSpaceStableHoverV93
             IReadOnlyList<DeskSpaceRunningAppsV88.Entry>>? onLiveChanged=null,
         Action? onHoverClosed=null)
     {
-        var pal=DeskSpaceDesignV283.Current;
+        var pal=DeskSpaceDeckCoordinatorV380.DeckPalette();
         var heading=new Border{
             Background=DeskSpaceDesignV283.Solid(pal.Surface),
             BorderBrush=DeskSpaceDesignV283.Solid(pal.Border),

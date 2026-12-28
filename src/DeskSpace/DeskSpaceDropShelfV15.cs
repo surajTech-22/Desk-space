@@ -1933,7 +1933,6 @@ internal sealed class DeskSpaceDropShelfV15 : IDisposable
                 Child=folderActions
             });
         }
-        DeskSpaceDeckCoordinatorV380.AddInformationDeckSection(host,list,Render);
         var heldGroup=DeskSpaceShelfGroupsV88.Add(list,"Held Files",
             held.Count,heldExpanded,()=>{
                 heldExpanded=!heldExpanded;Render();

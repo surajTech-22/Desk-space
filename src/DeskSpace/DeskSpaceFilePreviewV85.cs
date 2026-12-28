@@ -24,7 +24,7 @@ internal static class DeskSpaceFilePreviewV85
     };
     internal static FrameworkElement Create(string path)
     {
-        var pal=DeskSpaceDesignV283.Current;
+        var pal=DeskSpaceDeckCoordinatorV380.DeckPalette();
         var panel=new StackPanel{Margin=new Thickness(12)};
         var header=new TextBlock{FontSize=13,FontWeight=FontWeights.SemiBold,
             Text=Path.GetFileName(path),TextWrapping=TextWrapping.Wrap,
@@ -179,11 +179,13 @@ internal static class DeskSpaceClipboardQuickActionsV85
             Entry("Preview file",()=>{
                 if(DeskSpaceDeckCoordinatorV380.TryShowFilePreviewInDeck(text))
                     return;
+                var deckPal=DeskSpaceDeckCoordinatorV380.DeckPalette();
                 var popup=new Window{Title="DeskSpace file preview",
                     Width=365,Height=360,ShowInTaskbar=false,
+                    Background=DeskSpaceDesignV283.Solid(deckPal.Canvas),
                     SizeToContent=SizeToContent.Manual};
                 DeskSpaceDeckCoordinatorV380.AttachWindowToDeck(
-                    popup,null,followDeck:false,applyTheme:true);
+                    popup,null,followDeck:false,applyTheme:false);
                 popup.Content=DeskSpaceFilePreviewV85.Create(text);
                 popup.Show();
             });

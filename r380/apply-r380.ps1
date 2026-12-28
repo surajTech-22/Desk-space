@@ -5312,7 +5312,7 @@ Swap-R380 @'
 '@ @'
     internal static Button MakeCloseButton(DeskSpaceRunningAppsV88.Entry window)
     {
-        var pal=DeskSpaceDesignV283.Current;
+        var pal=DeskSpaceDeckCoordinatorV380.DeckPalette();
         var button=new Button{
             Content="×",
             Width=22,MinWidth=22,Height=23,MinHeight=23,
@@ -5348,7 +5348,7 @@ Swap-R380 @'
             iconRow.ColumnDefinitions.Add(new ColumnDefinition{
                 Width=new GridLength(78)});
 '@ @'
-        var pal=DeskSpaceDesignV283.Current;
+        var pal=DeskSpaceDeckCoordinatorV380.DeckPalette();
         var heading=new Border{
             Background=DeskSpaceDesignV283.Solid(pal.Surface),
             BorderBrush=DeskSpaceDesignV283.Solid(pal.Border),
@@ -6104,12 +6104,6 @@ Swap-R380 @'
         DeskSpaceDeckCoordinatorV380.AddPriorityDeckSections(host,list,Render);
 '@ 'DeskSpaceDropShelfV15 add priority Deck sections'
 Swap-R380 @'
-        var heldGroup=DeskSpaceShelfGroupsV88.Add(list,"Held Files",
-'@ @'
-        DeskSpaceDeckCoordinatorV380.AddInformationDeckSection(host,list,Render);
-        var heldGroup=DeskSpaceShelfGroupsV88.Add(list,"Held Files",
-'@ 'DeskSpaceDropShelfV15 add Information Deck section'
-Swap-R380 @'
         DeskSpaceMonitorDockV190.RequestReflowV314(panel,openingV314);
         SyncNetworkSpeedTimerV373();
     }
@@ -6242,7 +6236,7 @@ Swap-R380 @'
             return;
         try
         {
-            var p=DeskSpaceDesignV283.Current;
+            var p=DeskSpaceDeckCoordinatorV380.DeckPalette();
             var area=DeskSpaceDeckCoordinatorV380.GetActiveMonitorWorkAreaDip();
             var window=new Window {
                 Width=350,Height=98,
@@ -6308,7 +6302,7 @@ Swap-R380 @'
 '@ @'
     internal static FrameworkElement Create(string path)
     {
-        var pal=DeskSpaceDesignV283.Current;
+        var pal=DeskSpaceDeckCoordinatorV380.DeckPalette();
         var panel=new StackPanel{Margin=new Thickness(12)};
         var header=new TextBlock{FontSize=13,FontWeight=FontWeights.SemiBold,
             Text=Path.GetFileName(path),TextWrapping=TextWrapping.Wrap,
@@ -6445,11 +6439,13 @@ Swap-R380 @'
             Entry("Preview file",()=>{
                 if(DeskSpaceDeckCoordinatorV380.TryShowFilePreviewInDeck(text))
                     return;
+                var deckPal=DeskSpaceDeckCoordinatorV380.DeckPalette();
                 var popup=new Window{Title="DeskSpace file preview",
                     Width=365,Height=360,ShowInTaskbar=false,
+                    Background=DeskSpaceDesignV283.Solid(deckPal.Canvas),
                     SizeToContent=SizeToContent.Manual};
                 DeskSpaceDeckCoordinatorV380.AttachWindowToDeck(
-                    popup,null,followDeck:false,applyTheme:true);
+                    popup,null,followDeck:false,applyTheme:false);
                 popup.Content=DeskSpaceFilePreviewV85.Create(text);
                 popup.Show();
             });
@@ -6509,13 +6505,16 @@ if (([regex]::Matches($deckCheck, 'DeckHeaderButton[(]')).Count -ne 4) {
     throw 'R380 invariant broken: DeskSpaceDropShelfV15 DeckHeaderButton( count != 4'
 }
 if (!$deckCheck.Contains('DeskSpaceDeckCoordinatorV380.RegisterDeck(') -or
-    !$deckCheck.Contains('DeskSpaceDeckCoordinatorV380.AddPriorityDeckSections(') -or
-    !$deckCheck.Contains('DeskSpaceDeckCoordinatorV380.AddInformationDeckSection(')) {
+    !$deckCheck.Contains('DeskSpaceDeckCoordinatorV380.AddPriorityDeckSections(')) {
     throw 'R380 invariant broken: DeskSpaceDropShelfV15 missing Deck coordinator hooks'
 }
+if ($deckCheck.Contains('DeskSpaceDeckCoordinatorV380.AddInformationDeckSection(')) {
+    throw 'R380 invariant broken: DeskSpaceDropShelfV15 must not render Information permanently in Deck'
+}
 $hoverCheck = [IO.File]::ReadAllText("$dstRoot/DeskSpaceStableHoverV93.cs")
-if (!$hoverCheck.Contains('internal static void CloseAll()')) {
-    throw 'R380 invariant broken: DeskSpaceStableHoverV93 missing CloseAll()'
+if (!$hoverCheck.Contains('internal static void CloseAll()') -or
+    !$hoverCheck.Contains('DeskSpaceDeckCoordinatorV380.DeckPalette()')) {
+    throw 'R380 invariant broken: DeskSpaceStableHoverV93 missing CloseAll() or dark DeckPalette()'
 }
 $wpCheck = [IO.File]::ReadAllText("$dstRoot/DeskSpaceWindowPreviewV100.cs")
 if ($wpCheck.Contains('DeskSpaceDeckCoordinatorV380')) {
